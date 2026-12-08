@@ -40,6 +40,13 @@ jobs:
             echo "::warning::Falta CLOUDFLARE_API_TOKEN o CLOUDFLARE_ACCOUNT_ID en los secretos del repositorio. No se desplegó."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
+            # Un salto de línea o espacio al pegar el secreto hace que wrangler lo rechace
+            # ("Invalid account ID"): se quitan antes de usarlos en los pasos siguientes.
+            for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+              clean="$(printf '%s' "${!name}" | tr -d '[:space:]')"
+              echo "::add-mask::$clean"
+              echo "$name=$clean" >> "$GITHUB_ENV"
+            done
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
