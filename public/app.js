@@ -1,13 +1,46 @@
 // Arranque: sesión, pestañas y sincronización en vivo.
 import { renderActivityBar } from "./js/activities.js";
 import { $, api, closeSheet, esc, drawSheet, openSheet, setLocalApi, setRefresher, setUnauthorizedHandler, state } from "./js/core.js";
+import { fieldText, serviceFields } from "./js/fields.js";
+import { bindImporterControls, renderImporter } from "./js/importer.js";
+import { bindMasterControls, renderMaster } from "./js/master.js";
 import { demoApi, setDemoRole, startDemo, stopDemo } from "./js/demo.js";
 import { bindProductivityControls, renderProductivity } from "./js/productivity.js";
 import { bindQuoteControls, quotesDue, renderQuotes } from "./js/quotes.js";
 import { bindSampleControls, renderSamples } from "./js/samples.js";
 
 const POLL_MS = 10_000;
-const VIEWS = ["muestras", "cotizaciones", "productividad"];
+const VIEWS = ["servicios", "muestras", "cotizaciones", "productividad", "importar", "config"];
+const TITLES = {
+  servicios: "Control maestro de servicios",
+  muestras: "Tablero Kanban",
+  cotizaciones: "Cotizaciones",
+  productividad: "Mi productividad",
+  importar: "Importación y exportación",
+  config: "Configuración",
+};
+state.view = "servicios";
+
+// --- Apariencia: tema, densidad y menú contraído (se recuerdan en este navegador). ---
+const pref = (k, v) => {
+  try {
+    if (v === undefined) return localStorage.getItem("elite." + k) ?? "";
+    v ? localStorage.setItem("elite." + k, v) : localStorage.removeItem("elite." + k);
+  } catch { /* sin almacenamiento */ }
+  return v ?? "";
+};
+function applyLook() {
+  const root = document.documentElement;
+  const theme = pref("theme"), density = pref("density");
+  theme ? (root.dataset.theme = theme) : delete root.dataset.theme;
+  density ? (root.dataset.density = density) : delete root.dataset.density;
+  root.classList.toggle("side-min", pref("side") === "min");
+  $("cfgTheme").value = theme;
+  $("cfgDensity").value = density;
+  $("themeBtn").title = "Tema: " + ({ light: "claro", dark: "oscuro" }[theme] ?? "automático") + " (clic para cambiar)";
+  $("sideToggle").setAttribute("aria-expanded", String(pref("side") !== "min"));
+}
+applyLook();
 let pollTimer = null;
 
 /** Recordatorio: cotizaciones con el cliente que llevan 15+ días sin seguimiento. */
@@ -27,12 +60,14 @@ function render() {
   if (!state.catalog) return;
   renderReminder();
   renderActivityBar();
-  for (const v of VIEWS) {
-    $("view-" + v).hidden = state.view !== v;
-    const tab = $("tab-" + v);
-    tab.setAttribute("aria-selected", String(state.view === v));
-    tab.tabIndex = state.view === v ? 0 : -1;
+  for (const v of VIEWS) $("view-" + v).hidden = state.view !== v;
+  for (const b of document.querySelectorAll("[data-nav]")) {
+    const on = b.dataset.nav === state.view && (!b.dataset.anchor || state.anchor === b.dataset.anchor);
+    on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   }
+  $("viewTitle").textContent = TITLES[state.view];
+  if (state.view === "servicios") renderMaster();
+  if (state.view === "importar") renderImporter();
   if (state.view === "muestras") renderSamples();
   if (state.view === "cotizaciones") renderQuotes();
   if (state.view === "productividad") renderProductivity();
@@ -144,19 +179,71 @@ for (const b of document.querySelectorAll("[data-demorole]")) {
   });
 }
 
-// Pestañas (con flechas del teclado, como pide el patrón de tabs accesibles).
-function selectView(v) {
+// Navegación del menú lateral.
+function selectView(v, anchor = "") {
   state.view = v;
-  history.replaceState(null, "", "#" + v);
+  state.anchor = anchor;
+  history.replaceState(null, "", (state.demo ? "?demo" : location.pathname) + "#" + v);
+  closeNav();
   render();
+  if (anchor) $(anchor + "H")?.scrollIntoView({ block: "start" });
+  else window.scrollTo(0, 0);
 }
-for (const v of VIEWS) $("tab-" + v).addEventListener("click", () => selectView(v));
-$("tabs").addEventListener("keydown", (e) => {
-  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-  const i = VIEWS.indexOf(state.view);
-  const next = VIEWS[(i + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length];
-  selectView(next);
-  $("tab-" + next).focus();
+const closeNav = () => {
+  document.documentElement.classList.remove("nav-open");
+  $("navScrim").hidden = true;
+};
+document.addEventListener("click", (e) => {
+  const n = e.target.closest("[data-nav]");
+  if (n) return selectView(n.dataset.nav, n.dataset.anchor || "");
+  const go = e.target.closest("[data-nav-go]");
+  if (go) return selectView(go.dataset.navGo);
+});
+$("sideToggle").addEventListener("click", () => {
+  pref("side", pref("side") === "min" ? "" : "min");
+  applyLook();
+});
+$("menuBtn").addEventListener("click", () => {
+  document.documentElement.classList.add("nav-open");
+  $("navScrim").hidden = false;
+});
+$("navScrim").addEventListener("click", closeNav);
+$("themeBtn").addEventListener("click", () => {
+  const order = ["", "light", "dark"];
+  pref("theme", order[(order.indexOf(pref("theme")) + 1) % 3]);
+  applyLook();
+});
+$("cfgTheme").addEventListener("change", (e) => { pref("theme", e.target.value); applyLook(); });
+$("cfgDensity").addEventListener("change", (e) => { pref("density", e.target.value); applyLook(); });
+
+// Buscador global: cotización, cliente, recibo, ID de muestra, OT, número de parte, informe o descripción.
+const SEARCH_KEYS = ["quote", "client", "receipt", "code", "workOrder", "partNumber", "reportNo", "description", "test", "consultant"];
+function searchResults(q) {
+  const hit = (vals) => vals.some((v) => String(v ?? "").toLowerCase().includes(q));
+  const svc = state.samples.filter((s) => hit(SEARCH_KEYS.map((k) => s[k]))).slice(0, 8);
+  const quotes = state.quotes.filter((x) => hit([x.number, x.client, x.salesRep, x.notes])).slice(0, 4);
+  return { svc, quotes };
+}
+function renderSearch() {
+  const box = $("qResults");
+  const q = state.query;
+  if (!q || q.length < 2) return void (box.hidden = true);
+  const { svc, quotes } = searchResults(q);
+  const f = Object.fromEntries(serviceFields().map((x) => [x.key, x]));
+  box.innerHTML = (svc.length || quotes.length)
+    ? `${quotes.map((x) => `<button role="option" data-open="quote" data-id="${esc(x.id)}"><b>${esc(x.number || "Sin número")}</b> <span>${esc(x.client)}</span><small>Cotización</small></button>`).join("")}
+       ${svc.map((s) => `<button role="option" data-open="sample" data-id="${esc(s.id)}"><b>${esc([s.quote, s.itemNo && "P" + s.itemNo, s.code].filter(Boolean).join(" · ") || "Servicio")}</b> <span>${esc(s.client)} · ${esc((s.description || s.test || "").slice(0, 60))}</span><small>${esc(fieldText(f.stage, s))}</small></button>`).join("")}
+       <button class="all" data-nav-go="servicios">Ver todos los resultados en el Control maestro</button>`
+    : '<p class="note">Sin resultados.</p>';
+  box.hidden = false;
+}
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".gsearch") || e.target.closest("[data-open],[data-nav-go]")) $("qResults").hidden = true;
+});
+$("q").addEventListener("focus", renderSearch);
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { $("qResults").hidden = true; selectView("servicios"); }
+  if (e.key === "Escape") $("qResults").hidden = true;
 });
 
 // Abrir el detalle de cualquier tarjeta o renglón con data-open.
@@ -171,6 +258,7 @@ document.addEventListener("keydown", (e) => {
 $("q").addEventListener("input", (e) => {
   state.query = e.target.value.trim().toLowerCase();
   render();
+  renderSearch();
 });
 document.addEventListener("visibilitychange", () => !document.hidden && state.role && refresh());
 setInterval(() => state.role && render(), 60_000); // refresca los "hace X" aunque no haya cambios
@@ -178,6 +266,8 @@ setInterval(() => state.role && render(), 60_000); // refresca los "hace X" aunq
 bindSampleControls();
 bindQuoteControls();
 bindProductivityControls();
+bindMasterControls();
+bindImporterControls();
 
 (async () => {
   if (new URLSearchParams(location.search).has("demo")) {

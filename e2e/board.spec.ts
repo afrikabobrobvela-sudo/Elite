@@ -1,10 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
+import { writeXlsx } from "../public/js/xlsx.js";
 
-async function login(page: Page, password: string) {
-  await page.goto("/");
+async function login(page: Page, password: string, view = "muestras") {
+  await page.goto("/#" + view);
   await page.getByLabel("Contraseña", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Entrar" }).click();
-  await expect(page.getByText("En vivo", { exact: true })).toBeVisible();
+  await expect(page.locator("#liveTxt")).toHaveText("En vivo");
+}
+
+/** Abre una sección del menú lateral (en celular, primero se abre el menú). */
+async function nav(page: Page, name: string) {
+  const menu = page.locator("#menuBtn");
+  if (await menu.isVisible()) {
+    await menu.click();
+    await expect(page.locator("#side")).toHaveCSS("transform", "none"); // espera a que termine de abrirse
+  }
+  await page.locator("#nav").getByRole("button", { name, exact: true }).click();
 }
 
 test("Rodrigo mueve una muestra y el jefe la ve cambiar sin recargar", async ({ browser }, info) => {
@@ -60,7 +71,7 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   await expect(page.getByRole("button", { name: "Iniciar" })).toBeVisible();
 
   // Cotización que se compra y de la que sale una muestra.
-  await page.getByRole("tab", { name: "Cotizaciones" }).click();
+  await nav(page, "Cotizaciones");
   await page.getByRole("button", { name: "Nueva cotización" }).click();
   await page.getByLabel("Número de cotización", { exact: true }).fill(number);
   await page.getByLabel("Cliente", { exact: true }).fill("Cliente de prueba");
@@ -103,7 +114,7 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   await page.getByRole("button", { name: "Cerrar" }).click();
 
   // La línea del tiempo junta las dos cosas.
-  await page.getByRole("tab", { name: "Mi productividad" }).click();
+  await nav(page, "Mi productividad");
   await expect(page.locator("#timeline").getByText(number).first()).toBeVisible();
   await expect(page.locator("#chartTypes").getByText("Elaborar cotización")).toBeVisible();
 });
@@ -116,7 +127,7 @@ test("cotización con fechas pasadas pide seguimiento a los 15 días", async ({ 
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T10:00`;
   };
   await login(page, "clave-editor");
-  await page.getByRole("tab", { name: "Cotizaciones" }).click();
+  await nav(page, "Cotizaciones");
   await page.getByRole("button", { name: "Nueva cotización" }).click();
   await page.getByLabel("Número de cotización", { exact: true }).fill(number);
   await page.getByLabel("Emisión", { exact: true }).fill(local(30));
@@ -143,7 +154,7 @@ test("cotización con fechas pasadas pide seguimiento a los 15 días", async ({ 
 test("modo demo: datos ficticios sin tocar la base real", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/");
+  await page.goto("/#muestras");
   await page.getByRole("button", { name: "Ver demo con datos ficticios" }).click();
   await expect(page.getByRole("region", { name: "Modo demo" })).toBeVisible();
   await expect(page.locator("#sampleBoard .card").first()).toBeVisible();
@@ -159,7 +170,7 @@ test("modo demo: datos ficticios sin tocar la base real", async ({ page }) => {
   // ...y la vista del jefe es de solo lectura.
   await page.getByRole("button", { name: "Ver como jefe" }).click();
   await expect(page.getByRole("button", { name: "Nueva muestra" })).toBeHidden();
-  await page.getByRole("tab", { name: "Mi productividad" }).click();
+  await nav(page, "Mi productividad");
   await expect(page.locator("#chartHours .bar").first()).toBeVisible();
   await expect(page.locator("#timeline .ti").first()).toBeVisible();
 
@@ -251,7 +262,7 @@ test("importar partidas desde una cotización en PDF", async ({ page, browser },
   test.skip(info.project.name !== "escritorio", "basta con un navegador");
   const pdf = await fakeQuotePdf(browser);
   await login(page, "clave-editor");
-  await page.getByRole("tab", { name: "Cotizaciones" }).click();
+  await nav(page, "Cotizaciones");
   await page.getByRole("button", { name: "Nueva cotización" }).click();
   await page.locator("[data-quote-pdf]").setInputFiles({ name: "C26.777.pdf", mimeType: "application/pdf", buffer: pdf });
   await expect(page.getByText(/Leí 2 partidas \(5 pruebas\) de C26\.777/)).toBeVisible();
@@ -263,4 +274,52 @@ test("importar partidas desde una cotización en PDF", async ({ page, browser },
   await page.getByRole("button", { name: "Agregar cotización" }).click();
   await expect(page.getByRole("heading", { name: "C26.777" })).toBeVisible();
   await expect(page.getByText("2 partidas · 5 pruebas en total")).toBeVisible();
+});
+
+test("importar el Excel de pendientes, editar en la tabla y reimportar sin duplicar", async ({ page }, info) => {
+  const quote = `XL-E2E-${info.project.name}`;
+  // Excel ficticio con las columnas del de pendientes; la cotización ocupa dos renglones combinados.
+  const rows = [
+    ["Cotización", "Cliente", "Partida", "Cantidad", "Descripción", "Recibo", "ID", "Piezas o Probetas", "Tamaño", "Responsable", "Informe", "Estatus", "Notas"],
+    [quote, "Cliente E2E", "1", "2", "FTIR de prueba", "R99.1\nConfirmado 2026.10.14", "M99.1", "3", "", "OT99-1", "RS99.1", "Enviado 2026.10.30\nComprometido 2026.10.29", "Pagado, Con PO"],
+    ["", "", "2", "1", "Flamabilidad de prueba", "", "M99.2", "", "", "", "", "Liberado", "Sin material"],
+  ];
+  const file = { name: "pendientes-e2e.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(writeXlsx([{ name: "Ensayos", rows }])) };
+
+  await login(page, "clave-editor", "importar");
+  await page.locator("#impFile").setInputFiles(file);
+  await expect(page.getByLabel("Campo para Estatus")).toHaveValue("@status");
+  await page.getByRole("button", { name: "Ver vista previa" }).click();
+  await expect(page.locator("table.prev")).toContainText("Estado ambiguo");
+  await page.getByRole("button", { name: "Importar 2 servicios" }).click();
+  await expect(page.locator("#impReport")).toContainText("Creados");
+  await expect(page.locator("#impReport .kpi").first()).toContainText("2");
+
+  // En el Control maestro: agrupado por cotización, con los estados separados.
+  await page.getByRole("button", { name: "Ir al Control maestro" }).click();
+  await page.locator("#q").fill(quote);
+  await page.locator("#q").press("Enter");
+  const table = page.locator("#masterTable");
+  await expect(table.locator("tr.grp", { hasText: quote })).toContainText("2 partidas");
+  const first = table.locator("tr.svc", { hasText: "M99.1" });
+  await expect(first).toContainText("Pagado");
+  await expect(first).toContainText("Entregado");
+
+  // Editar una celda y verlo en el historial de modificaciones.
+  await first.locator('td[data-cell="nextAction"]').click();
+  await page.locator("#cellInput").fill("Llamar al cliente");
+  await page.locator("#cellInput").press("Enter");
+  await expect(first).toContainText("Llamar al cliente");
+  await first.getByRole("button", { name: "Abrir expediente" }).click();
+  await page.getByRole("button", { name: "Ver quién cambió qué y cuándo" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Próxima acción");
+  await page.getByRole("button", { name: "Cerrar" }).click();
+
+  // Reimportar el mismo archivo no duplica.
+  await nav(page, "Importación y exportación");
+  await page.locator("#impFile").setInputFiles(file);
+  await page.getByRole("button", { name: "Ver vista previa" }).click();
+  await expect(page.locator("table.prev").getByText("Ya existe")).toHaveCount(2);
+  await page.getByRole("button", { name: "Importar 2 servicios" }).click();
+  await expect(page.locator("#impReport .kpi").first()).toContainText("0");
 });

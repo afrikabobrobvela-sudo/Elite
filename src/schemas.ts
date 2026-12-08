@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ACTIVITY_TYPE_KEYS, QUOTE_STATUS_KEYS, STAGE_KEYS } from "./catalog";
+import {
+  ACTIVITY_TYPE_KEYS, MACHINING_KEYS, MATERIAL_KEYS, PAYMENT_KEYS, PO_KEYS, QUOTE_STATUS_KEYS, RECEIPT_KEYS, REPORT_KEYS,
+  STAGE_KEYS,
+} from "./catalog";
 
 const text = (max: number) => z.string().trim().max(max);
 
@@ -11,6 +14,11 @@ const isoDay = z.string().refine((s) => {
 
 /** Fecha y hora ISO 8601 con zona (la página manda toISOString()). */
 const isoDateTime = z.iso.datetime({ offset: true, message: "Fecha y hora inválidas" });
+
+/** Estado de una lista fija, o "" para dejarlo sin dato. */
+function optionalEnum<T extends [string, ...string[]]>(keys: T) {
+  return z.union([z.enum(keys), z.literal("")]).optional();
+}
 
 /** La lista del catálogo es una sugerencia: también se aceptan pruebas escritas a mano. */
 const testName = text(200);
@@ -33,6 +41,34 @@ export const sampleFields = z.object({
   dueOn: isoDay.nullable().optional(),
   conditioningStart: isoDateTime.nullable().optional(),
   conditioningEnd: isoDateTime.nullable().optional(),
+  // Control maestro de servicios (Fase 1). Los estados aceptan "" = sin dato.
+  itemNo: text(20).optional(),
+  quantity: z.number().min(0).max(1_000_000).nullable().optional(),
+  description: text(2000).optional(),
+  standardVersion: text(40).optional(),
+  clientSpec: text(200).optional(),
+  acceptance: text(500).optional(),
+  partNumber: text(100).optional(),
+  material: text(200).optional(),
+  pieces: text(100).optional(),
+  specimenSize: text(100).optional(),
+  machining: optionalEnum(MACHINING_KEYS),
+  workOrder: text(60).optional(),
+  equipment: text(200).optional(),
+  testStart: isoDateTime.nullable().optional(),
+  testEnd: isoDateTime.nullable().optional(),
+  reportNo: text(200).optional(),
+  reportStatus: optionalEnum(REPORT_KEYS),
+  reportSentAt: isoDateTime.nullable().optional(),
+  finishedAt: isoDateTime.nullable().optional(),
+  materialStatus: optionalEnum(MATERIAL_KEYS),
+  receiptStatus: optionalEnum(RECEIPT_KEYS),
+  receiptApprovedAt: isoDateTime.nullable().optional(),
+  poStatus: optionalEnum(PO_KEYS),
+  paymentStatus: optionalEnum(PAYMENT_KEYS),
+  notes: text(4000).optional(),
+  nextAction: text(300).optional(),
+  needsReview: z.boolean().optional(),
 });
 
 /** `at`: cuándo ocurrió de verdad (para registrar cosas pasadas); si falta, es ahora. */
@@ -44,6 +80,32 @@ export const createSample = sampleFields.extend({
 
 export const updateSample = sampleFields.refine((v) => Object.keys(v).length > 0, {
   message: "No hay campos para actualizar",
+});
+
+/** Actualización masiva: los mismos campos (y la etapa) para varios servicios a la vez. */
+export const bulkUpdate = z.object({
+  ids: z.array(z.string().max(64)).min(1).max(500),
+  fields: sampleFields.omit({ quoteId: true }),
+  stage: z.enum(STAGE_KEYS).optional(),
+}).refine((v) => Object.keys(v.fields).length > 0 || v.stage, { message: "No hay cambios que aplicar" });
+
+/** Importación de Excel: la página lee el archivo y manda los renglones ya interpretados. */
+export const importRows = z.object({
+  fileName: text(200).min(1),
+  sheet: text(100),
+  updateExisting: z.boolean().default(false),
+  rows: z
+    .array(
+      z.object({
+        row: z.number().int().min(1),
+        quoteNumber: text(40),
+        client: text(200),
+        stage: z.enum(STAGE_KEYS).optional(),
+        fields: sampleFields.omit({ quote: true, quoteId: true, client: true }),
+      }),
+    )
+    .min(1)
+    .max(3000),
 });
 
 export const stageChange = z.object({

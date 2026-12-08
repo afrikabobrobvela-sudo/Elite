@@ -75,7 +75,7 @@ function generate(catalog, now) {
       const bought = q.history.find((h) => h.status === "comprada");
       Object.assign(q, { status: last.status, statusSince: last.at, poReceivedAt: bought?.at ?? null, createdAt: q.history[0].at, updatedAt: last.at });
       quotes.push(q);
-      if (q.status === "comprada") for (const test of qTests) samples.push(makeSample(r, test, q, new Date(last.at), nowMs, true));
+      if (q.status === "comprada") q.items.forEach((it, i) => samples.push(makeSample(r, it.test, q, new Date(last.at), nowMs, true, i + 1, it.quantity)));
     }
   }
   // Muestras que llegan de otros vendedores: lo administrativo no es de Rodrigo.
@@ -88,7 +88,16 @@ function generate(catalog, now) {
   return { quotes, samples, activities: makeActivities(r, quotes, samples, start, now) };
 }
 
-function makeSample(r, test, q, start, nowMs, adminByMe) {
+/** Campos del Control maestro con su valor vacío, como los guarda el servidor. */
+const SERVICE_DEFAULTS = {
+  itemNo: "", quantity: null, description: "", standardVersion: "", clientSpec: "", acceptance: "", partNumber: "", material: "",
+  pieces: "", specimenSize: "", machining: "", workOrder: "", equipment: "", testStart: null, testEnd: null, reportNo: "",
+  reportStatus: "", reportSentAt: null, finishedAt: null, materialStatus: "", receiptStatus: "", receiptApprovedAt: null,
+  poStatus: "", paymentStatus: "", notes: "", nextAction: "", needsReview: false, source: "",
+};
+let reportSeq = 900;
+
+function makeSample(r, test, q, start, nowMs, adminByMe, itemNo = 1, quantity = 1) {
   const testByMe = r() < 0.8;
   const flame = test === "Flamabilidad Horizontal";
   const steps = adminByMe
@@ -109,7 +118,29 @@ function makeSample(r, test, q, start, nowMs, adminByMe) {
   const at = (stage) => history.find((e) => e.stage === stage)?.at ?? null;
   const receivedAt = at("recibido");
   const businessDays = flame ? 10 : pick3(r, [5, 7, 7]);
+  const reached = (stage) => Boolean(at(stage));
+  const std = STANDARDS[test] ?? "";
+  const service = {
+    ...SERVICE_DEFAULTS,
+    itemNo: q ? String(itemNo) : "",
+    quantity: q ? quantity : null,
+    description: `${test}${std ? ` de acuerdo con ${std}` : ""} (descripción ficticia)`,
+    receiptStatus: !adminByMe ? "" : reached("vobo") ? (reached("maquinado") ? "aprobado" : "vobo") : "pendiente",
+    receiptApprovedAt: adminByMe ? at("maquinado") : null,
+    materialStatus: adminByMe ? (r() < 0.12 ? "parcial" : "completo") : "",
+    machining: adminByMe ? "si" : "",
+    pieces: `${2 + Math.floor(r() * 8)} piezas`,
+    testStart: at("prueba"),
+    testEnd: at("reporte"),
+    reportNo: reached("reporte") ? `RD.${reportSeq++}` : "",
+    reportStatus: reached("entregado") ? "enviado" : reached("revision") ? "revision" : reached("reporte") ? "elaborando" : "",
+    reportSentAt: at("entregado"),
+    finishedAt: at("entregado"),
+    poStatus: adminByMe ? "recibida" : "",
+    paymentStatus: adminByMe ? pick3(r, ["pagado", "pendiente", "credito", "pagado"]) : "",
+  };
   return {
+    ...service,
     id: newId(), code: "", receipt: "", quote: q?.number ?? "", quoteId: q?.id ?? null, client: q?.client ?? CLIENTS[Math.floor(r() * CLIENTS.length)],
     test, standard: STANDARDS[test] ?? "", consultant: testByMe ? "Rodrigo" : OTHER_CONSULTANTS[Math.floor(r() * 2)],
     salesRep: q?.salesRep ?? SELLERS[Math.floor(r() * SELLERS.length)], adminByMe, testByMe,
@@ -167,6 +198,35 @@ function linkFor(r, kind, quotes, samples, t) {
   return { quoteId: null, sampleId: null };
 }
 
+/** Importación de Excel en memoria: mismas reglas que el servidor (no duplica, solo llena vacíos). */
+function importRows(body, now) {
+  const res = { id: newId(), created: 0, updated: 0, skipped: 0, review: 0, rows: [] };
+  const byKey = new Map(db.samples.map((s) => [key(s.quote, s.itemNo, s.code, s.description), s]));
+  for (const r of body.rows) {
+    const fields = { ...r.fields, quote: r.quoteNumber, client: r.client, quoteId: db.quotes.find((q) => q.number === r.quoteNumber)?.id ?? null };
+    if (fields.needsReview) res.review++;
+    const k = key(r.quoteNumber, fields.itemNo, fields.code, fields.description);
+    const found = byKey.get(k);
+    if (found) {
+      const fill = body.updateExisting ? Object.fromEntries(Object.entries(fields).filter(([f, v]) => v !== "" && v !== null && v !== false && (found[f] === "" || found[f] === null || found[f] === undefined || found[f] === false))) : {};
+      if (!Object.keys(fill).length) { res.skipped++; res.rows.push({ row: r.row, action: body.updateExisting ? "sin cambios" : "duplicado", sampleId: found.id }); continue; }
+      logChanges(found, fill, `importación: ${body.fileName} · ${body.sheet}`, now);
+      Object.assign(found, fill);
+      res.updated++;
+      res.rows.push({ row: r.row, action: "actualizado", sampleId: found.id });
+      continue;
+    }
+    const s = { ...SERVICE_DEFAULTS, id: newId(), adminByMe: true, testByMe: true, code: "", receipt: "", test: "", standard: "", consultant: "", salesRep: "", receivedAt: null, businessDays: null, dueOn: null, conditioningStart: null, conditioningEnd: null, ...fields, source: `${body.fileName} · ${body.sheet} · fila ${r.row}`, createdAt: now, history: [] };
+    changeStage(s, r.stage ?? "recibo_muestra", `Importado de ${body.fileName} (fila ${r.row})`, now);
+    db.samples.push(s);
+    byKey.set(k, s);
+    res.created++;
+    res.rows.push({ row: r.row, action: "creado", sampleId: s.id });
+  }
+  changed();
+  return res;
+}
+
 // --- API simulada ----------------------------------------------------------------
 
 export function startDemo(catalog, asRole = "editor") {
@@ -174,6 +234,7 @@ export function startDemo(catalog, asRole = "editor") {
   evSeq = 0;
   role = asRole;
   db = generate(catalog, new Date());
+  changeLog = [];
   version++;
 }
 export const stopDemo = () => (db = null);
@@ -189,6 +250,20 @@ const fail = (status, message) => {
 };
 const clone = (x) => structuredClone(x);
 const changed = () => version++;
+
+// Historial de modificaciones en memoria (como change_log en el servidor).
+let changeLog = [];
+let changeSeq = 0;
+function logChanges(s, fields, source, at) {
+  for (const [k, v] of Object.entries(fields)) {
+    const old = s[k] === undefined || s[k] === "" ? null : s[k];
+    const neu = v === undefined || v === "" ? null : v;
+    if (String(old) === String(neu)) continue;
+    changeLog.push({ id: ++changeSeq, entity: "sample", entityId: s.id, field: k, oldValue: old === null ? null : String(old), newValue: neu === null ? null : String(neu), byRole: role, source, at });
+  }
+}
+const nk = (x) => String(x ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+const key = (quote, itemNo, code, description) => [nk(quote), nk(itemNo), nk(code) || nk(description).slice(0, 60)].join("|");
 
 function changeStage(s, stage, note, at) {
   if (stage === "acondicionando" && !s.conditioningStart) s.conditioningStart = at;
@@ -242,11 +317,25 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
     if (headers["If-None-Match"] === `"demo-${version}"`) return { status: 304, headers: new Headers() };
     return ok(clone(db));
   }
+  if (kind === "imports" && method === "POST") return ok(importRows(body, now), 201);
+  if (kind === "samples" && id === "bulk" && method === "POST") {
+    let updated = 0;
+    for (const sid of new Set(body.ids)) {
+      const s = db.samples.find((x) => x.id === sid);
+      if (!s) continue;
+      logChanges(s, body.fields, `actualización masiva (${body.ids.length})`, now);
+      Object.assign(s, body.fields, { updatedAt: now });
+      if (body.stage && body.stage !== s.stage) changeStage(s, body.stage, "Actualización masiva", now);
+      updated++;
+    }
+    changed();
+    return ok({ updated });
+  }
   if (kind === "samples") {
     if (method === "POST" && !id) {
       const { stage = body.adminByMe === false ? "recibido" : "recibo_muestra", note = "", at = now, ...fields } = body;
       checkAt(at);
-      const s = { id: newId(), quoteId: null, adminByMe: true, testByMe: true, conditioningStart: null, conditioningEnd: null, ...fields, createdAt: now, history: [] };
+      const s = { ...SERVICE_DEFAULTS, id: newId(), quoteId: null, adminByMe: true, testByMe: true, conditioningStart: null, conditioningEnd: null, ...fields, createdAt: now, history: [] };
       changeStage(s, stage, note, at);
       db.samples.push(s);
       changed();
@@ -257,8 +346,11 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
       checkAt(body.at ?? now, s.history.at(-1)?.at);
       changeStage(s, body.stage, body.note, body.at ?? now);
     } else if (sub === "events") editEvent(s, Number(subId), body, "stageSince");
-    else if (method === "PATCH") Object.assign(s, body, { updatedAt: now });
-    else if (method === "DELETE") {
+    else if (sub === "changes") return ok(changeLog.filter((c) => c.entityId === s.id).reverse());
+    else if (method === "PATCH") {
+      logChanges(s, body, "edición", now);
+      Object.assign(s, body, { updatedAt: now });
+    } else if (method === "DELETE") {
       db.samples = db.samples.filter((x) => x !== s);
       for (const a of db.activities) if (a.sampleId === id) a.sampleId = null;
       changed();

@@ -126,6 +126,13 @@ app.get("/catalog", (c) =>
       activityTypes: catalog.ACTIVITY_TYPES,
       activityGroups: catalog.ACTIVITY_GROUPS,
       followUpDays: catalog.FOLLOW_UP_DAYS,
+      serviceFields: catalog.SERVICE_FIELDS,
+      materialStatuses: catalog.MATERIAL_STATUSES,
+      receiptStatuses: catalog.RECEIPT_STATUSES,
+      poStatuses: catalog.PO_STATUSES,
+      paymentStatuses: catalog.PAYMENT_STATUSES,
+      reportStatuses: catalog.REPORT_STATUSES,
+      machiningOptions: catalog.MACHINING_OPTIONS,
     },
   }),
 );
@@ -240,7 +247,7 @@ app.patch("/samples/:id", editorOnly, async (c) => {
     return fail(c, 422, "validation_error", "El fin del acondicionamiento es anterior a su inicio");
   }
   const t = now();
-  await db.updateSample(c.env.DB, current.id, body, t);
+  await db.updateSample(c.env.DB, current.id, body, t, current, { role: c.get("role"), source: "edición" });
   await syncConditioningEvents(c.env.DB, current, body.conditioningStart ?? null, body.conditioningEnd ?? null, t);
   return c.json({ data: await db.getSample(c.env.DB, current.id) });
 });
@@ -266,6 +273,34 @@ async function syncConditioningEvents(DB: D1Database, s: db.Sample, start: strin
     await db.editStageEvent(DB, s.id, next.id, { at: end }, i + 1 === s.history.length - 1, s.stage, t);
   }
 }
+
+/** Los mismos cambios a varios servicios (selección múltiple en el Control maestro). */
+app.post("/samples/bulk", editorOnly, async (c) => {
+  const body = await parseBody(c, schemas.bulkUpdate);
+  if (body instanceof Response) return body;
+  const t = now();
+  const origin = { role: c.get("role"), source: `actualización masiva (${body.ids.length})` };
+  let updated = 0;
+  for (const id of new Set(body.ids)) {
+    const current = await db.getSample(c.env.DB, id);
+    if (!current) continue;
+    if (Object.keys(body.fields).length) await db.updateSample(c.env.DB, id, body.fields, t, current, origin);
+    if (body.stage && body.stage !== current.stage) {
+      if (badEventDate(t, lastAt(current.history))) continue;
+      await db.changeStage(c.env.DB, id, body.stage, "Actualización masiva", t, t);
+    }
+    updated++;
+  }
+  return c.json({ data: { updated } });
+});
+
+app.post("/imports", editorOnly, async (c) => {
+  const body = await parseBody(c, schemas.importRows);
+  if (body instanceof Response) return body;
+  return c.json({ data: await db.importServices(c.env.DB, body, c.get("role"), now()) }, 201);
+});
+
+app.get("/samples/:id/changes", async (c) => c.json({ data: await db.listChanges(c.env.DB, idParam(c)) }));
 
 app.delete("/samples/:id", editorOnly, async (c) => {
   if (!(await db.deleteSample(c.env.DB, idParam(c)))) return fail(c, 404, "not_found", "Muestra no encontrada");

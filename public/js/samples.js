@@ -1,10 +1,11 @@
 // Módulo de muestras: tablero por etapa y panel de detalle.
 import { addBusinessDays, dueStatus } from "/business-days.js";
 import {
-  $, activityMs, activityTypeOf, ago, applySizes, api, canWrite, conditioningInfo, deleteBlock, esc, fmtHours, fmtTs,
+  $, activityMs, drawSheet, activityTypeOf, ago, applySizes, api, canWrite, conditioningInfo, deleteBlock, esc, fmtHours, fmtTs,
   fromLocalInput, isMine, matchesQuery, mutate, openSheet, quoteById, registerSheet, stageIdx, stageOf, stages, stagesFor, state,
   testDatalist, timelineHtml, toLocalInput, turnLabel, whenInput, whenValue,
 } from "./core.js";
+import { fieldInput, fieldOf, readInput, serviceFields } from "./fields.js";
 
 let filter = "todas"; // todas | mias | otros
 let showAllDone = false;
@@ -141,6 +142,7 @@ registerSheet("sample", (open) => {
         ${canWrite() ? `<p class="autosave-note full">Los cambios se guardan solos al terminar cada campo. <b id="condMsg" role="status"></b></p>` : ""}
       </form></div>` : ""}
     ${isNew ? "" : `<div class="sec"><h4>Historial de etapas</h4>${timelineHtml(m.history.map((h) => ({ id: h.id, key: h.stage, label: stageOf(h.stage)?.name || h.stage, at: h.at, note: h.note })), "entregado", `/samples/${m.id}`)}</div>`}
+    ${isNew ? "" : serviceSection(m, dis)}
     <div class="sec"><h4>Datos</h4>
     <form class="grid" id="dataForm" ${isNew ? "" : 'data-autosave="change"'}>
       ${input("code", "Muestra")}${input("receipt", "Recibo")}
@@ -162,6 +164,7 @@ registerSheet("sample", (open) => {
         ${whenInput("f_at", "Desde cuándo está en esa etapa")}` : ""}
       ${!canWrite() ? "" : isNew ? `<div class="row full"><button class="primary" type="submit">Agregar muestra</button><span class="note" id="saveMsg" role="status"></span></div>` : `<p class="autosave-note full">Los cambios se guardan solos al terminar cada campo. <b id="saveMsg" role="status"></b></p>`}
     </form></div>
+    ${isNew ? "" : changesSection(m, open)}
     ${isNew ? "" : deleteBlock(m.code || "esta muestra", () => api(`/samples/${m.id}`, { method: "DELETE" })).html}`;
 
   const bind = () => {
@@ -205,6 +208,32 @@ registerSheet("sample", (open) => {
     dh.addEventListener("change", auto);
     due.addEventListener("input", () => (due.dataset.touched = "1"));
 
+    $("svcForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!canWrite()) return;
+      const body = {};
+      for (const f of SHEET_FIELDS.map(fieldOf)) {
+        const el = $("f_" + f.key);
+        if (!el) continue;
+        const v = readInput(f, el);
+        const cur = m[f.key] ?? (f.type === "enum" || f.type === "text" || f.type === "long" ? "" : null);
+        if (v !== cur) body[f.key] = v;
+      }
+      if (m.needsReview && $("f_reviewed")?.checked) body.needsReview = false;
+      if (!Object.keys(body).length) return;
+      const res = await mutate(() => api(`/samples/${m.id}`, { method: "PATCH", body }));
+      if (res && $("svcMsg")) $("svcMsg").textContent = "Guardado";
+      open.changes = null;
+    });
+    if ($("loadChanges")) $("loadChanges").onclick = async () => {
+      try {
+        open.changes = (await api(`/samples/${m.id}/changes`)).data;
+      } catch {
+        open.changes = [];
+      }
+      drawSheet(true);
+    };
+
     $("condForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const body = { conditioningStart: fromLocalInput($("f_conditioningStart").value), conditioningEnd: fromLocalInput($("f_conditioningEnd").value) };
@@ -239,3 +268,51 @@ registerSheet("sample", (open) => {
   return { label: "Detalle de muestra", title: isNew ? "Nueva muestra" : m.code || "Sin número", body, bind };
 });
 
+
+// --- Control de servicio y su historial de modificaciones -------------------------------
+
+/** Campos del Control maestro que no están ya en "Datos" ni en "Acondicionamiento". */
+const SHEET_FIELDS = [
+  "itemNo", "quantity", "description", "standardVersion", "clientSpec", "acceptance",
+  "receiptStatus", "receiptApprovedAt", "partNumber", "material", "materialStatus", "pieces", "specimenSize", "machining",
+  "workOrder", "equipment", "testStart", "testEnd", "finishedAt",
+  "reportNo", "reportStatus", "reportSentAt", "poStatus", "paymentStatus", "nextAction", "notes",
+];
+const WIDE = new Set(["description", "acceptance", "notes", "nextAction"]);
+
+function serviceSection(m, dis) {
+  const groups = new Map();
+  for (const f of SHEET_FIELDS.map(fieldOf).filter(Boolean)) {
+    if (!groups.has(f.group)) groups.set(f.group, []);
+    groups.get(f.group).push(f);
+  }
+  return `<div class="sec"><h4>Control de servicio</h4>
+    ${m.needsReview ? `<p class="sheet-error">Importado del Excel con datos por revisar: revisa las notas y corrige lo necesario.${canWrite() ? ' <label class="check"><input type="checkbox" id="f_reviewed"> Ya lo revisé</label>' : ""}</p>` : ""}
+    ${m.source ? `<p class="note">Origen: ${esc(m.source)}</p>` : ""}
+    <form class="grid" id="svcForm" data-autosave="change">
+      ${[...groups.entries()].map(([g, fs]) => `<p class="full grp-h">${esc(g)}</p>${fs.map((f) => `<label class="${WIDE.has(f.key) ? "full" : ""}">${esc(f.name)}${fieldInput(f, m, "f_" + f.key, dis)}</label>`).join("")}`).join("")}
+      ${canWrite() ? `<p class="autosave-note full">Los cambios se guardan solos al terminar cada campo. <b id="svcMsg" role="status"></b></p>` : ""}
+    </form></div>`;
+}
+
+const FIELD_NAME = (k) => fieldOf(k)?.name ?? k;
+function changeValue(k, v) {
+  if (v === null || v === "") return "vacío";
+  const f = fieldOf(k);
+  if (f?.type === "enum" || f?.type === "stage") {
+    const list = f.type === "stage" ? state.catalog.stages : state.catalog[f.options] ?? [];
+    return list.find((o) => o.key === v)?.name ?? v;
+  }
+  if (f?.type === "date") return fmtTs(v);
+  return v.length > 80 ? v.slice(0, 80) + "…" : v;
+}
+
+function changesSection(m, open) {
+  const list = open.changes;
+  return `<div class="sec"><h4>Historial de modificaciones</h4>
+    ${!list ? `<div class="row"><button id="loadChanges">Ver quién cambió qué y cuándo</button></div>`
+      : !list.length ? '<p class="note">Sin modificaciones registradas desde que se activó el historial.</p>'
+      : `<ul class="plain changes">${list.map((c) => `<li><b>${esc(FIELD_NAME(c.field))}</b>: <del>${esc(changeValue(c.field, c.oldValue))}</del> → ${esc(changeValue(c.field, c.newValue))}
+          <div class="when">${esc(fmtTs(c.at))} · ${c.byRole === "editor" ? "Rodrigo" : esc(c.byRole)} · ${esc(c.source)}</div></li>`).join("")}</ul>`}
+  </div>`;
+}
