@@ -5,6 +5,7 @@ import { COOKIE_NAME, SESSION_TTL_SECONDS, roleForPassword, signSession, verifyS
 import * as db from "./db";
 import * as schemas from "./schemas";
 import * as catalog from "./catalog";
+import * as records from "./records";
 
 export interface Env {
   DB: D1Database;
@@ -31,7 +32,7 @@ type App = { Bindings: Env; Variables: { role: Role } };
 
 const app = new Hono<App>().basePath("/api/v1");
 
-const fail = (c: Context, status: 400 | 401 | 403 | 404 | 422 | 429 | 500, code: string, message: string, details?: unknown) =>
+const fail = (c: Context, status: 400 | 401 | 403 | 404 | 413 | 415 | 422 | 429 | 500, code: string, message: string, details?: unknown) =>
   c.json({ error: { code, message, ...(details ? { details } : {}) } }, status);
 
 async function parseBody<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T> | Response> {
@@ -116,26 +117,7 @@ app.delete("/session", (c) => {
 });
 
 // El catálogo no tiene datos del laboratorio; el modo demo lo usa sin sesión.
-app.get("/catalog", (c) =>
-  c.json({
-    data: {
-      stages: catalog.STAGES,
-      quoteStatuses: catalog.QUOTE_STATUSES,
-      tests: catalog.TESTS,
-      conditioningLimits: catalog.CONDITIONING_LIMITS,
-      activityTypes: catalog.ACTIVITY_TYPES,
-      activityGroups: catalog.ACTIVITY_GROUPS,
-      followUpDays: catalog.FOLLOW_UP_DAYS,
-      serviceFields: catalog.SERVICE_FIELDS,
-      materialStatuses: catalog.MATERIAL_STATUSES,
-      receiptStatuses: catalog.RECEIPT_STATUSES,
-      poStatuses: catalog.PO_STATUSES,
-      paymentStatuses: catalog.PAYMENT_STATUSES,
-      reportStatuses: catalog.REPORT_STATUSES,
-      machiningOptions: catalog.MACHINING_OPTIONS,
-    },
-  }),
-);
+app.get("/catalog", (c) => c.json({ data: catalog.CATALOG }));
 
 // Todo lo de abajo requiere sesión.
 app.use("*", async (c, next) => {
@@ -164,10 +146,13 @@ const ACTIVITY_WINDOW_DAYS = 400;
 
 // Una sola consulta con todo: la página la repite cada pocos segundos.
 app.get("/board", async (c) => {
+  // La primera vez después de actualizar, vincula las muestras e informes que ya estaban escritos como texto.
+  await records.ensureBackfill(c.env.DB, now()).catch((e) => console.error("vinculación inicial", e));
   const nm = await notModified(c);
   if (nm instanceof Response) return nm;
   const since = new Date(Date.now() - ACTIVITY_WINDOW_DAYS * 864e5).toISOString();
-  return c.json({ data: await db.loadBoard(c.env.DB, since), meta: { serverTime: new Date().toISOString() } });
+  const [board, extras] = await Promise.all([db.loadBoard(c.env.DB, since), records.loadExtras(c.env.DB)]);
+  return c.json({ data: { ...board, ...extras }, meta: { serverTime: new Date().toISOString() } });
 });
 
 const idParam = (c: Context) => c.req.param("id") ?? "";
@@ -232,6 +217,7 @@ app.post("/samples", editorOnly, async (c) => {
   const bad = at && badEventDate(at);
   if (bad) return fail(c, 422, "validation_error", bad);
   const id = await db.createSample(c.env.DB, fields, stage, note ?? "", at ?? t, t);
+  if (fields.code || fields.reportNo) await records.linkFromText(c.env.DB, [id], t, { role: c.get("role"), source: "alta" });
   c.header("Location", `/api/v1/samples/${id}`);
   return c.json({ data: await db.getSample(c.env.DB, id) }, 201);
 });
@@ -247,7 +233,7 @@ app.patch("/samples/:id", editorOnly, async (c) => {
     return fail(c, 422, "validation_error", "El fin del acondicionamiento es anterior a su inicio");
   }
   const t = now();
-  await db.updateSample(c.env.DB, current.id, body, t, current, { role: c.get("role"), source: "edición" });
+  await records.updateService(c.env.DB, current, body, t, { role: c.get("role"), source: "edición" });
   await syncConditioningEvents(c.env.DB, current, body.conditioningStart ?? null, body.conditioningEnd ?? null, t);
   return c.json({ data: await db.getSample(c.env.DB, current.id) });
 });
@@ -281,23 +267,37 @@ app.post("/samples/bulk", editorOnly, async (c) => {
   const t = now();
   const origin = { role: c.get("role"), source: `actualización masiva (${body.ids.length})` };
   let updated = 0;
+  const blocked: { id: string; reason: string }[] = [];
   for (const id of new Set(body.ids)) {
-    const current = await db.getSample(c.env.DB, id);
+    let current = await db.getSample(c.env.DB, id);
     if (!current) continue;
-    if (Object.keys(body.fields).length) await db.updateSample(c.env.DB, id, body.fields, t, current, origin);
+    if (Object.keys(body.fields).length) {
+      await records.updateService(c.env.DB, current, body.fields, t, origin);
+      current = (await db.getSample(c.env.DB, id))!;
+    }
     if (body.stage && body.stage !== current.stage) {
       if (badEventDate(t, lastAt(current.history))) continue;
-      await db.changeStage(c.env.DB, id, body.stage, "Actualización masiva", t, t);
+      try {
+        await records.moveService(c.env.DB, current, body.stage, "Actualización masiva", t, t, origin);
+      } catch (e) {
+        if (!(e instanceof records.RuleError)) throw e;
+        blocked.push({ id, reason: e.message });
+        continue;
+      }
     }
     updated++;
   }
-  return c.json({ data: { updated } });
+  return c.json({ data: { updated, blocked } });
 });
 
 app.post("/imports", editorOnly, async (c) => {
   const body = await parseBody(c, schemas.importRows);
   if (body instanceof Response) return body;
-  return c.json({ data: await db.importServices(c.env.DB, body, c.get("role"), now()) }, 201);
+  const t = now();
+  const result = await db.importServices(c.env.DB, body, c.get("role"), t);
+  const touched = result.rows.filter((r) => r.action === "creado" || r.action === "actualizado").map((r) => r.sampleId);
+  if (touched.length) await records.linkFromText(c.env.DB, touched, t, { role: c.get("role"), source: `importación: ${body.fileName}` });
+  return c.json({ data: result }, 201);
 });
 
 app.get("/samples/:id/changes", async (c) => c.json({ data: await db.listChanges(c.env.DB, idParam(c)) }));
@@ -316,7 +316,12 @@ app.post("/samples/:id/stage-changes", editorOnly, async (c) => {
   const at = body.at ?? t;
   const bad = badEventDate(at, lastAt(current.history));
   if (bad) return fail(c, 422, "validation_error", bad);
-  await db.changeStage(c.env.DB, current.id, body.stage, body.note ?? "", at, t);
+  try {
+    await records.moveService(c.env.DB, current, body.stage, body.note ?? "", at, t, { role: c.get("role"), source: "cambio de etapa" });
+  } catch (e) {
+    if (e instanceof records.RuleError) return fail(c, 422, "rule_blocked", "Regla de negocio: " + e.message);
+    throw e;
+  }
   return c.json({ data: await db.getSample(c.env.DB, current.id) }, 201);
 });
 
@@ -350,6 +355,7 @@ app.post("/quotes", editorOnly, async (c) => {
   const bad = at && badEventDate(at);
   if (bad) return fail(c, 422, "validation_error", bad);
   const id = await db.createQuote(c.env.DB, fields, status, note ?? "", at ?? t, t);
+  await records.linkServicesByNumber(c.env.DB, (await db.getQuote(c.env.DB, id))!, t, { role: c.get("role"), source: "alta" });
   c.header("Location", `/api/v1/quotes/${id}`);
   return c.json({ data: await db.getQuote(c.env.DB, id) }, 201);
 });
@@ -357,9 +363,30 @@ app.post("/quotes", editorOnly, async (c) => {
 app.patch("/quotes/:id", editorOnly, async (c) => {
   const body = await parseBody(c, schemas.updateQuote);
   if (body instanceof Response) return body;
-  const id = idParam(c);
-  if (!(await db.updateQuote(c.env.DB, id, body, now()))) return fail(c, 404, "not_found", "Cotización no encontrada");
-  return c.json({ data: await db.getQuote(c.env.DB, id) });
+  const current = await db.getQuote(c.env.DB, idParam(c));
+  if (!current) return fail(c, 404, "not_found", "Cotización no encontrada");
+  const t = now();
+  const origin = { role: c.get("role"), source: "edición" };
+  await db.updateQuote(c.env.DB, current.id, body, t, current, origin);
+  const updated = (await db.getQuote(c.env.DB, current.id))!;
+  if (body.number !== undefined && body.number !== current.number) await records.linkServicesByNumber(c.env.DB, updated, t, origin);
+  return c.json({ data: updated });
+});
+
+/** Crea los servicios de las partidas de la cotización que todavía no tienen uno. */
+app.post("/quotes/:id/services", editorOnly, async (c) => {
+  const body = await parseBody(c, schemas.servicesFromItems);
+  if (body instanceof Response) return body;
+  const quote = await db.getQuote(c.env.DB, idParam(c));
+  if (!quote) return fail(c, 404, "not_found", "Cotización no encontrada");
+  const ids = await records.servicesFromItems(c.env.DB, quote, body.items, body.stage, now(), { role: c.get("role"), source: "creado desde la cotización" });
+  return c.json({ data: { created: ids } }, 201);
+});
+
+/** Historial de modificaciones de la cotización y de todo lo que cuelga de ella. */
+app.get("/quotes/:id/changes", async (c) => {
+  if (!(await db.getQuote(c.env.DB, idParam(c)))) return fail(c, 404, "not_found", "Cotización no encontrada");
+  return c.json({ data: await records.quoteChanges(c.env.DB, idParam(c)) });
 });
 
 app.delete("/quotes/:id", editorOnly, async (c) => {
@@ -390,6 +417,112 @@ app.patch("/quotes/:id/events/:eventId", editorOnly, async (c) => {
   if (bad) return fail(c, 422, "validation_error", bad);
   await db.editQuoteEvent(c.env.DB, current.id, eventIdParam(c), body, near.isLast, now());
   return c.json({ data: await db.getQuote(c.env.DB, current.id) });
+});
+
+// --- Expediente: muestras, probetas, evaluaciones, informes y comentarios ----------------------
+
+const NAMES: Record<schemas.RecordKind, string> = {
+  "lab-samples": "Muestra", specimens: "Lote de probetas", evaluations: "Evaluación", reports: "Informe", comments: "Comentario",
+};
+
+/** Traduce los errores del módulo de registros a respuestas de la API. */
+async function recordCall(c: Context<App>, kind: schemas.RecordKind, fn: () => Promise<Response>) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof records.NotFound) return fail(c, 404, "not_found", `${NAMES[kind]} no encontrada`);
+    if (e instanceof records.Invalid) return fail(c, 422, "validation_error", e.message);
+    throw e;
+  }
+}
+
+for (const kind of Object.keys(schemas.records) as schemas.RecordKind[]) {
+  const sch = schemas.records[kind];
+  app.post(`/${kind}`, editorOnly, async (c) => {
+    const body = await parseBody(c, sch.create);
+    if (body instanceof Response) return body;
+    return recordCall(c, kind, async () => {
+      const id = await records.createRecord(c.env.DB, kind, body as Record<string, unknown>, now(), { role: c.get("role"), source: "expediente" });
+      return c.json({ data: await records.getRecord(c.env.DB, kind, id) }, 201);
+    });
+  });
+  app.patch(`/${kind}/:id`, editorOnly, async (c) => {
+    const body = await parseBody(c, sch.update);
+    if (body instanceof Response) return body;
+    return recordCall(c, kind, async () => {
+      await records.updateRecord(c.env.DB, kind, idParam(c), body as Record<string, unknown>, now(), { role: c.get("role"), source: "expediente" });
+      return c.json({ data: await records.getRecord(c.env.DB, kind, idParam(c)) });
+    });
+  });
+  app.delete(`/${kind}/:id`, editorOnly, async (c) =>
+    recordCall(c, kind, async () => {
+      await records.deleteRecord(c.env.DB, kind, idParam(c), now(), { role: c.get("role"), source: "expediente" });
+      return c.body(null, 204);
+    }),
+  );
+}
+
+// --- Documentos ---------------------------------------------------------------
+
+/**
+ * Adjuntar un documento. Con JSON se registra un enlace externo; con el archivo en el cuerpo
+ * (Content-Type del archivo) se guarda en la base, y sus datos van en la URL (?name=&category=&quoteId=…).
+ */
+app.post("/documents", editorOnly, async (c) => {
+  const origin = { role: c.get("role"), source: "expediente" };
+  const type = c.req.header("Content-Type") ?? "";
+  if (type.startsWith("application/json")) {
+    const body = await parseBody(c, schemas.documentLink);
+    if (body instanceof Response) return body;
+    return recordCall(c, "comments", async () => {
+      const id = await records.addDocument(c.env.DB, body, null, now(), origin);
+      return c.json({ data: await records.getDocument(c.env.DB, id) }, 201);
+    });
+  }
+  const meta = schemas.documentTarget.safeParse(Object.fromEntries(new URL(c.req.url).searchParams));
+  if (!meta.success) {
+    return fail(c, 422, "validation_error", "Datos inválidos", meta.error.issues.map((i) => ({ field: i.path.join("."), message: i.message })));
+  }
+  const length = Number(c.req.header("Content-Length") ?? 0);
+  if (length > catalog.MAX_DOCUMENT_BYTES) return fail(c, 413, "too_large", "El archivo pasa de 10 MB");
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (!bytes.byteLength) return fail(c, 422, "validation_error", "El archivo está vacío");
+  if (bytes.byteLength > catalog.MAX_DOCUMENT_BYTES) return fail(c, 413, "too_large", "El archivo pasa de 10 MB");
+  return recordCall(c, "comments", async () => {
+    const id = await records.addDocument(c.env.DB, meta.data, { bytes, mime: type.slice(0, 100) || "application/octet-stream" }, now(), origin);
+    return c.json({ data: await records.getDocument(c.env.DB, id) }, 201);
+  });
+});
+
+app.get("/documents/:id/file", async (c) => {
+  const doc = await records.getDocument(c.env.DB, idParam(c));
+  if (!doc || doc.url) return fail(c, 404, "not_found", "Documento no encontrado");
+  const bytes = await records.documentBytes(c.env.DB, doc.id as string);
+  const name = String(doc.name).replace(/[^\w.\- ()áéíóúñÁÉÍÓÚÑ]/g, "_");
+  return c.body(bytes.buffer as ArrayBuffer, 200, {
+    "Content-Type": String(doc.mime) || "application/octet-stream",
+    "Content-Disposition": `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    "Cache-Control": "private, no-store",
+  });
+});
+
+app.delete("/documents/:id", editorOnly, async (c) =>
+  recordCall(c, "comments", async () => {
+    await records.removeDocument(c.env.DB, idParam(c), now(), { role: c.get("role"), source: "expediente" });
+    return c.body(null, 204);
+  }),
+);
+
+// --- Configuración --------------------------------------------------------------
+
+app.put("/settings/:key", editorOnly, async (c) => {
+  const key = c.req.param("key") as keyof typeof schemas.settingsSchemas;
+  const schema = schemas.settingsSchemas[key];
+  if (!schema) return fail(c, 404, "not_found", "Configuración no encontrada");
+  const body = await parseBody(c, schema);
+  if (body instanceof Response) return body;
+  await records.putSetting(c.env.DB, key, body, now(), { role: c.get("role"), source: "configuración" });
+  return c.json({ data: (await records.getSettings(c.env.DB))[key as "rules" | "weights"] });
 });
 
 // --- Actividades (registro de tiempo) ---------------------------------------

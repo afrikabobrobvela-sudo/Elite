@@ -389,9 +389,11 @@ describe("catálogo", () => {
     const { data } = (await (await api(viewer, "/catalog")).json()) as {
       data: { stages: { key: string }[]; tests: string[] };
     };
-    expect(data.stages.map((s) => s.key)).toEqual([
-      "recibo_muestra", "vobo", "maquinado", "probetas", "recibido", "acondicionando", "prueba", "reporte", "revision", "entregado",
-    ]);
+    // Las etapas originales siguen, en el mismo orden, entre las subetapas del tablero de 5 columnas.
+    const keys = data.stages.map((s) => s.key);
+    const classic = ["recibo_muestra", "vobo", "maquinado", "probetas", "recibido", "acondicionando", "prueba", "reporte", "revision", "entregado"];
+    expect(classic.map((k) => keys.indexOf(k))).toEqual([...classic.map((k) => keys.indexOf(k))].sort((x, y) => x - y));
+    expect(classic.every((k) => keys.includes(k))).toBe(true);
     expect(data.tests).toHaveLength(17);
     expect(data.tests).toContain("Prueba de Impacto");
   });
