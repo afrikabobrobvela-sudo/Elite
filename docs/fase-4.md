@@ -213,3 +213,23 @@ pruebas:
   actividad. El que se registra con el cronómetro sigue en Mi productividad.
 - **Los horarios** se muestran en la hora local del navegador; las alertas se calculan con el día
   de hoy del navegador.
+
+## Agregado: empezar desde cero
+
+Rodrigo pidió (8 dic 2026) poder borrar todos los registros para empezar a capturar. En
+**Configuración › Empezar desde cero** (solo el editor, no en el demo):
+
+- Primero muestra cuántos registros hay de cada cosa y pide escribir **BORRAR**.
+- Borra cotizaciones, servicios, muestras, informes, clientes y contactos, órdenes de compra,
+  facturación, registro de tiempo, tareas, calendario, avisos, documentos, comentarios,
+  importaciones e historial.
+- Conserva el catálogo de ensayos y servicios, las normas, los equipos, la configuración y las
+  contraseñas.
+- Deja una nota en el historial y guarda la hora del borrado. Durante 30 días se puede regresar la
+  base a ese momento con `npx wrangler d1 time-travel restore elite --timestamp=<hora>`; la página
+  muestra el comando exacto.
+- Archivos: `src/reset.ts`, `public/js/wipe.js`, la ruta `POST /api/v1/records-wipe` y
+  `GET /api/v1/records-count`. No requiere migración.
+- Pruebas: `test/borrar-registros.test.ts` comprueba que cada tabla de la base está clasificada
+  (registro o se conserva), así que una tabla nueva sin clasificar hace fallar las pruebas. Se
+  agregó una prueba e2e de la confirmación.

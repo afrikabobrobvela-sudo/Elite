@@ -527,3 +527,15 @@ test("modo demo: vistas de planificación", async ({ page }) => {
   await expect(page.locator("#cfgPlanning").getByText("Calendario del laboratorio")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("empezar desde cero pide escribir BORRAR y se puede cancelar", async ({ page }) => {
+  await login(page, "clave-editor", "config");
+  await page.locator("#wipeAsk").click();
+  await expect(page.locator("#cfgWipe ul")).toContainText("Cotizaciones:");
+  await page.locator("#wipeConfirm").fill("borrar");
+  await expect(page.locator("#wipeGo")).toBeDisabled();
+  await page.locator("#wipeConfirm").fill("BORRAR");
+  await expect(page.locator("#wipeGo")).toBeEnabled();
+  await page.locator("#wipeCancel").click();
+  await expect(page.locator("#wipeAsk")).toBeVisible();
+});

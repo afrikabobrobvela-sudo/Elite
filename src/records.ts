@@ -181,6 +181,7 @@ export interface Settings {
   weights: { default?: { prep: number; cond: number; test: number }; byTest?: Record<string, { prep: number; cond: number; test: number }> };
   calendar?: { workdays: number[]; start: string; end: string; closures: { from: string; to: string; name: string }[] };
   alerts?: Record<string, { on?: boolean; days?: number; hours?: number }>;
+  last_wipe?: { at: string; deleted: number };
 }
 
 /** Todo lo de la Fase 2 para el tablero, en una sola lectura. */

@@ -8,6 +8,7 @@ import * as catalog from "./catalog";
 import * as records from "./records";
 import * as planning from "./planning";
 import * as commercial from "./commercial";
+import * as reset from "./reset";
 
 export interface Env {
   DB: D1Database;
@@ -554,6 +555,16 @@ app.put("/settings/:key", editorOnly, async (c) => {
   if (body instanceof Response) return body;
   await records.putSetting(c.env.DB, key, body, now(), { role: c.get("role"), source: "configuración" });
   return c.json({ data: (await records.getSettings(c.env.DB))[key as "rules" | "weights"] });
+});
+
+// --- Borrar todos los registros (empezar desde cero) -------------------------------
+
+app.get("/records-count", editorOnly, async (c) => c.json({ data: await reset.countRecords(c.env.DB) }));
+
+app.post("/records-wipe", editorOnly, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { confirm?: unknown } | null;
+  if (body?.confirm !== "BORRAR") return fail(c, 422, "validation_error", "Escribe BORRAR para confirmar");
+  return c.json({ data: await reset.wipeRecords(c.env.DB, now(), c.get("role")) });
 });
 
 // --- Alertas: posponer, descartar o volver a mostrar --------------------------------

@@ -591,3 +591,5 @@ ul.warnings li{background:var(--warn-soft);color:var(--warn);border-radius:6px;p
   .occ{grid-template-columns:repeat(7,minmax(0,1fr))}
 }
 #planCal label.inline{max-width:100%;min-width:0} #planCal label.inline select{max-width:min(18rem,60vw)}
+.wipe-list{columns:2;margin:.5rem 0;padding-left:1.2rem}
+@media (max-width:600px){.wipe-list{columns:1}}
