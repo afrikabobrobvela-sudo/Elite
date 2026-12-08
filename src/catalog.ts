@@ -104,6 +104,47 @@ export const QUOTE_STATUSES = [
 ] as const;
 
 export type QuoteStatusKey = (typeof QUOTE_STATUSES)[number]["key"];
+
+/**
+ * Etapas comerciales (Fase 3). El estado de arriba se conserva como el grupo de cada etapa: así las
+ * cotizaciones de antes siguen igual y el tablero de Cotizaciones no cambia. `group`: abierta
+ * (esperando algo), ganada o cerrada sin venta.
+ */
+export const COMMERCIAL_STAGES = [
+  { key: "solicitud", name: "Solicitud recibida", status: "elaboracion", group: "abierta", tone: "idle" },
+  { key: "elaboracion", name: "Elaborando cotización", status: "elaboracion", group: "abierta", tone: "progress" },
+  { key: "enviada", name: "Cotización enviada", status: "enviada", group: "abierta", tone: "pending" },
+  { key: "seguimiento", name: "Pendiente de seguimiento", status: "seguimiento", group: "abierta", tone: "pending" },
+  { key: "negociacion", name: "En negociación", status: "seguimiento", group: "abierta", tone: "review" },
+  { key: "aceptada", name: "Aceptada", status: "comprada", group: "ganada", tone: "done" },
+  { key: "pendiente_oc", name: "Pendiente de orden de compra", status: "comprada", group: "ganada", tone: "blocked" },
+  { key: "oc_recibida", name: "Orden de compra recibida", status: "comprada", group: "ganada", tone: "done" },
+  { key: "rechazada", name: "Rechazada", status: "perdida", group: "cerrada", tone: "idle" },
+  { key: "cancelada", name: "Cancelada", status: "perdida", group: "cerrada", tone: "idle" },
+  { key: "vencida", name: "Vencida", status: "perdida", group: "cerrada", tone: "idle" },
+] as const;
+export type CommercialStageKey = (typeof COMMERCIAL_STAGES)[number]["key"];
+export const COMMERCIAL_STAGE_KEYS = COMMERCIAL_STAGES.map((s) => s.key) as [CommercialStageKey, ...CommercialStageKey[]];
+/** Etapa que toma una cotización cuando solo se indica el estado de antes. */
+export const STAGE_FOR_STATUS: Record<QuoteStatusKey, CommercialStageKey> = {
+  elaboracion: "elaboracion", enviada: "enviada", seguimiento: "seguimiento", comprada: "oc_recibida", perdida: "rechazada",
+};
+export const statusForStage = (stage: CommercialStageKey): QuoteStatusKey =>
+  COMMERCIAL_STAGES.find((s) => s.key === stage)!.status as QuoteStatusKey;
+
+/** Orden de compra: seguimiento administrativo. */
+export const PURCHASE_ORDER_STATUSES = [
+  { key: "recibida", name: "Recibida", tone: "progress" },
+  { key: "facturada", name: "Facturada", tone: "review" },
+  { key: "pagada", name: "Pagada", tone: "done" },
+  { key: "cancelada", name: "Cancelada", tone: "idle" },
+] as const;
+
+/** Movimientos administrativos de una cotización u orden de compra. */
+export const BILLING_KINDS = [
+  { key: "factura", name: "Factura" },
+  { key: "pago", name: "Pago recibido" },
+] as const;
 export const QUOTE_STATUS_KEYS = QUOTE_STATUSES.map((s) => s.key) as [QuoteStatusKey, ...QuoteStatusKey[]];
 
 /** Pruebas que hace el laboratorio. Flexión, tensión e impacto van por separado. */
@@ -321,6 +362,9 @@ export const DOCUMENT_CATEGORIES = [
 export const COMMENT_KINDS = [
   { key: "comentario", name: "Comentario" },
   { key: "comunicacion", name: "Comunicación con el cliente" },
+  { key: "llamada", name: "Llamada con el cliente" },
+  { key: "correo", name: "Correo con el cliente" },
+  { key: "reunion", name: "Reunión o visita" },
 ] as const;
 
 /** Tamaño máximo de un archivo adjunto (se guarda en la base en partes de 1 MB). */
@@ -355,6 +399,9 @@ export const CATALOG = {
   techStatuses: TECH_STATUSES,
   docStatuses: DOC_STATUSES,
   quoteStatuses: QUOTE_STATUSES,
+  commercialStages: COMMERCIAL_STAGES,
+  purchaseOrderStatuses: PURCHASE_ORDER_STATUSES,
+  billingKinds: BILLING_KINDS,
   tests: TESTS,
   conditioningLimits: CONDITIONING_LIMITS,
   activityTypes: ACTIVITY_TYPES,

@@ -12,6 +12,7 @@ import * as db from "./db";
 import type { ChangeOrigin, Row, Sample } from "./db";
 import type { CommentFields, EvaluationFields, LabSampleFields, RecordKind, ReportFields, SampleFields, SpecimenFields } from "./schemas";
 import * as model from "../public/js/model.js";
+import * as commercial from "./commercial";
 
 type DB = D1Database;
 type Stmt = D1PreparedStatement;
@@ -67,16 +68,47 @@ export const TABLES: Record<RecordKind, Table> = {
   comments: {
     table: "comments",
     entity: "comment",
-    columns: { quoteId: "quote_id", serviceId: "service_id", kind: "kind", text: "text", at: "at" },
+    columns: { quoteId: "quote_id", clientId: "client_id", serviceId: "service_id", kind: "kind", text: "text", at: "at" },
+  },
+  clients: {
+    table: "clients",
+    entity: "client",
+    columns: {
+      name: "name", tradeName: "trade_name", taxId: "tax_id", phone: "phone", email: "email", address: "address", industry: "industry",
+      nextActivity: "next_activity", nextActivityOn: "next_activity_on", notes: "notes", source: "source",
+    },
+  },
+  contacts: {
+    table: "contacts",
+    entity: "contact",
+    columns: { clientId: "client_id", name: "name", role: "role", email: "email", phone: "phone", notes: "notes" },
+  },
+  "purchase-orders": {
+    table: "purchase_orders",
+    entity: "purchase_order",
+    columns: {
+      number: "number", quoteId: "quote_id", clientId: "client_id", receivedAt: "received_at", amount: "amount", currency: "currency",
+      status: "status", notes: "notes", source: "source",
+    },
+  },
+  billing: {
+    table: "billing",
+    entity: "billing",
+    columns: {
+      kind: "kind", quoteId: "quote_id", purchaseOrderId: "purchase_order_id", clientId: "client_id", number: "number", amount: "amount",
+      currency: "currency", at: "at", notes: "notes",
+    },
   },
 };
 
 /** Valor vacío de cada columna de texto (las de fecha, número e id quedan en null). */
-const NULLABLE = /(_id|_at|_start|_end|_until|quantity)$/;
+const NULLABLE = /(_id|_at|_start|_end|_until|_on|quantity|amount)$/;
+/** Columnas que no se tocan como texto aunque se llamen como una de texto ("at" del comentario y del pago). */
+const NULL_COLUMNS = new Set(["at"]);
 
 function fromRow(t: Table, r: Row): Record<string, unknown> {
   const out: Record<string, unknown> = { id: r.id, createdAt: r.created_at, updatedAt: r.updated_at };
-  for (const [k, col] of Object.entries(t.columns)) out[k] = r[col] ?? (NULLABLE.test(col) ? null : "");
+  for (const [k, col] of Object.entries(t.columns)) out[k] = r[col] ?? (NULLABLE.test(col) || NULL_COLUMNS.has(col) ? null : "");
   return out;
 }
 
@@ -111,12 +143,16 @@ export async function loadExtras(DB: DB) {
     DB.prepare("SELECT report_id, sample_id FROM report_samples"),
     DB.prepare("SELECT * FROM report_revisions ORDER BY id"),
     DB.prepare("SELECT * FROM comments ORDER BY at"),
-    DB.prepare("SELECT id, quote_id, service_id, lab_sample_id, report_id, category, name, mime, size, url, note, by_role, created_at FROM documents WHERE deleted_at IS NULL ORDER BY created_at"),
+    DB.prepare("SELECT id, quote_id, client_id, service_id, lab_sample_id, report_id, category, name, mime, size, url, note, by_role, created_at FROM documents WHERE deleted_at IS NULL ORDER BY created_at"),
     DB.prepare("SELECT key, value FROM settings"),
+    DB.prepare("SELECT * FROM clients ORDER BY name"),
+    DB.prepare("SELECT * FROM contacts ORDER BY name"),
+    DB.prepare("SELECT * FROM purchase_orders ORDER BY received_at, created_at"),
+    DB.prepare("SELECT * FROM billing ORDER BY at, created_at"),
   ]);
   const rows = res.map((r) => (r?.results ?? []) as Row[]);
-  const [labRows, ssRows, specRows, evalRows, repRows, rsRows, rspRows, revRows, comRows, docRows, setRows] = rows as Row[][] as [
-    Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[],
+  const [labRows, ssRows, specRows, evalRows, repRows, rsRows, rspRows, revRows, comRows, docRows, setRows, cliRows, conRows, poRows, billRows] = rows as Row[][] as [
+    Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[],
   ];
   const group = (list: Row[], key: string, val: string) => {
     const m = new Map<string, string[]>();
@@ -145,6 +181,10 @@ export async function loadExtras(DB: DB) {
     comments: comRows.map((r) => ({ ...fromRow(TABLES.comments, r), byRole: r.by_role })),
     documents: docRows.map(toDocument),
     settings: settingsFrom(setRows),
+    clients: cliRows.map((r) => fromRow(TABLES.clients, r)),
+    contacts: conRows.map((r) => fromRow(TABLES.contacts, r)),
+    purchaseOrders: poRows.map((r) => fromRow(TABLES["purchase-orders"], r)),
+    billing: billRows.map((r) => fromRow(TABLES.billing, r)),
   };
 }
 
@@ -476,6 +516,8 @@ async function checkRefs(DB: DB, kind: RecordKind, f: Record<string, unknown>) {
   const smp = [f.labSampleId, ...((f.sampleIds as string[]) ?? [])] as string[];
   if (!(await exists(DB, "lab_samples", smp))) throw new Invalid("Alguna muestra no existe");
   if (f.quoteId && !(await exists(DB, "quotes", [f.quoteId as string]))) throw new Invalid("La cotización no existe");
+  if (f.clientId && !(await exists(DB, "clients", [f.clientId as string]))) throw new Invalid("El cliente no existe");
+  if (f.purchaseOrderId && !(await exists(DB, "purchase_orders", [f.purchaseOrderId as string]))) throw new Invalid("La orden de compra no existe");
   if (kind === "evaluations" && f.labSampleId && f.serviceId) {
     // La muestra de una evaluación debe estar vinculada al servicio (o se vincula ahora).
     await DB.prepare("INSERT OR IGNORE INTO service_samples (service_id, sample_id) VALUES (?, ?)").bind(f.serviceId, f.labSampleId).run();
@@ -494,6 +536,12 @@ export async function createRecord(DB: DB, kind: RecordKind, fields: Record<stri
     const st = await loadLinkState(DB);
     if (st.samplesByCode.has(model.norm(f.code as string))) throw new Invalid(`Ya existe la muestra ${f.code}`);
   }
+  if (kind === "clients") {
+    await assertClientName(DB, f.name as string);
+    if (!f.source) f.source = "alta";
+  }
+  if (kind === "purchase-orders" || kind === "billing") await inheritRefs(DB, f);
+  if (kind === "purchase-orders" && !f.status) f.status = "recibida";
   const { cols, values } = columnsOf(t, f);
   const extra = kind === "comments" ? { by_role: origin.role } : {};
   const allCols = [...cols, ...Object.keys(extra), "id", "created_at", "updated_at"].filter((c) => !(kind === "comments" && c === "updated_at"));
@@ -507,8 +555,33 @@ export async function createRecord(DB: DB, kind: RecordKind, fields: Record<stri
   }
   await runBatches(DB, stmts);
   await setLinks(DB, kind, id, f, now, origin);
+  if (kind === "purchase-orders" && f.quoteId) {
+    await commercial.syncQuotePo(DB, f.quoteId as string, now, origin);
+    if (f.status !== "cancelada") await commercial.onPurchaseOrderReceived(DB, f.quoteId as string, (f.number as string) ?? "", (f.receivedAt as string) ?? now, now, origin);
+  }
   await DB.batch([db.bumpVersion(DB)]);
   return id;
+}
+
+/** No dos fichas con el mismo nombre (sin distinguir mayúsculas, acentos ni espacios). */
+async function assertClientName(DB: DB, name: string, except?: string) {
+  const rows = await DB.prepare("SELECT id, name FROM clients").all<Row>();
+  const dup = rows.results.find((r) => r.id !== except && model.norm(r.name as string) === model.norm(name));
+  if (dup) throw new Invalid(`Ya existe el cliente ${dup.name}`);
+}
+
+/** Una orden de compra o un pago toma el cliente (y la cotización) de lo que tiene ligado. */
+async function inheritRefs(DB: DB, f: Record<string, unknown>) {
+  if (f.purchaseOrderId && !f.quoteId) {
+    const po = await DB.prepare("SELECT quote_id, client_id FROM purchase_orders WHERE id = ?").bind(f.purchaseOrderId).first<Row>();
+    if (po?.quote_id) f.quoteId = po.quote_id;
+    if (po?.client_id && !f.clientId) f.clientId = po.client_id;
+  }
+  if (f.quoteId && (!f.clientId || !f.currency)) {
+    const q = await DB.prepare("SELECT client_id, currency FROM quotes WHERE id = ?").bind(f.quoteId).first<Row>();
+    if (!f.clientId && q?.client_id) f.clientId = q.client_id;
+    if (!f.currency && q?.currency) f.currency = q.currency;
+  }
 }
 
 export async function updateRecord(DB: DB, kind: RecordKind, id: string, fields: Record<string, unknown>, now: string, origin: ChangeOrigin) {
@@ -524,6 +597,8 @@ export async function updateRecord(DB: DB, kind: RecordKind, id: string, fields:
     const st = await loadLinkState(DB);
     if (st.samplesByCode.has(model.norm(f.code as string))) throw new Invalid(`Ya existe la muestra ${f.code}`);
   }
+  if (kind === "clients" && f.name && model.norm(f.name as string) !== model.norm(current.name as string)) await assertClientName(DB, f.name as string, id);
+  if (kind === "billing" && f.purchaseOrderId && f.quoteId === undefined) await inheritRefs(DB, f);
   const own = Object.fromEntries(Object.entries(f).filter(([k]) => k in t.columns));
   const diffs = db.diffFields(current, own);
   // Los vínculos también quedan en el historial (lista de servicios o muestras antes y después).
@@ -543,6 +618,14 @@ export async function updateRecord(DB: DB, kind: RecordKind, id: string, fields:
   await runBatches(DB, stmts);
   const affected = new Set<string>((current.serviceIds as string[]) ?? []);
   await setLinks(DB, kind, id, kind === "evaluations" ? refs : f, now, origin, affected, diffs.some((d) => ["code", "number", "status", "sentAt"].includes(d.field)));
+  if (kind === "clients" && own.name !== undefined && own.name !== current.name) await commercial.renameClient(DB, id, own.name as string, now, origin);
+  if (kind === "purchase-orders") {
+    for (const qid of new Set([current.quoteId, own.quoteId ?? current.quoteId].filter(Boolean) as string[])) await commercial.syncQuotePo(DB, qid, now, origin);
+    const newQuote = own.quoteId !== undefined && own.quoteId !== current.quoteId ? (own.quoteId as string | null) : null;
+    if (newQuote && (own.status ?? current.status) !== "cancelada") {
+      await commercial.onPurchaseOrderReceived(DB, newQuote, (own.number ?? current.number) as string, ((own.receivedAt ?? current.receivedAt) as string) ?? now, now, origin);
+    }
+  }
   await DB.batch([db.bumpVersion(DB)]);
 }
 
@@ -581,6 +664,7 @@ export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: st
   const t = TABLES[kind];
   const current = (await getRecord(DB, kind, id)) as Record<string, unknown> | null;
   if (!current) throw new NotFound();
+  if (kind === "clients") await commercial.assertClientUnused(DB, id);
   const snapshot = Object.fromEntries(Object.keys(t.columns).map((k) => [k, current[k]]).filter(([, v]) => v !== "" && v !== null));
   const stmts: Stmt[] = [
     DB.prepare(`DELETE FROM ${t.table} WHERE id = ?`).bind(id),
@@ -603,7 +687,11 @@ export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: st
       DB.prepare("UPDATE documents SET report_id = NULL WHERE report_id = ?").bind(id),
     );
   }
+  if (kind === "contacts") stmts.push(DB.prepare("UPDATE quotes SET contact_id = NULL WHERE contact_id = ?").bind(id));
+  if (kind === "clients") stmts.push(DB.prepare("UPDATE documents SET client_id = NULL WHERE client_id = ?").bind(id), DB.prepare("UPDATE lab_samples SET client_id = NULL WHERE client_id = ?").bind(id));
+  if (kind === "purchase-orders") stmts.push(DB.prepare("UPDATE billing SET purchase_order_id = NULL WHERE purchase_order_id = ?").bind(id));
   await runBatches(DB, stmts);
+  if (kind === "purchase-orders" && current.quoteId) await commercial.syncQuotePo(DB, current.quoteId as string, now, origin);
   const affected = (current.serviceIds as string[]) ?? [];
   if (affected.length) {
     const st = await loadLinkState(DB);
@@ -618,13 +706,14 @@ const CHUNK = 1024 * 1024;
 
 function toDocument(r: Row) {
   return {
-    id: r.id, quoteId: r.quote_id ?? null, serviceId: r.service_id ?? null, labSampleId: r.lab_sample_id ?? null, reportId: r.report_id ?? null,
+    id: r.id, quoteId: r.quote_id ?? null, clientId: r.client_id ?? null, serviceId: r.service_id ?? null, labSampleId: r.lab_sample_id ?? null, reportId: r.report_id ?? null,
     category: r.category, name: r.name, mime: r.mime, size: r.size, url: r.url, note: r.note, byRole: r.by_role, createdAt: r.created_at,
   };
 }
 
 export interface DocumentTarget {
   quoteId?: string | null;
+  clientId?: string | null;
   serviceId?: string | null;
   labSampleId?: string | null;
   reportId?: string | null;
@@ -635,17 +724,18 @@ export interface DocumentTarget {
 }
 
 export async function addDocument(DB: DB, target: DocumentTarget, file: { bytes: Uint8Array; mime: string } | null, now: string, origin: ChangeOrigin) {
-  if (!target.quoteId && !target.serviceId && !target.labSampleId && !target.reportId) throw new Invalid("Indica a qué se adjunta el documento");
+  if (!target.quoteId && !target.clientId && !target.serviceId && !target.labSampleId && !target.reportId) throw new Invalid("Indica a qué se adjunta el documento");
   if (target.quoteId && !(await exists(DB, "quotes", [target.quoteId]))) throw new Invalid("La cotización no existe");
+  if (!(await exists(DB, "clients", [target.clientId]))) throw new Invalid("El cliente no existe");
   if (!(await exists(DB, "samples", [target.serviceId]))) throw new Invalid("El servicio no existe");
   if (!(await exists(DB, "lab_samples", [target.labSampleId]))) throw new Invalid("La muestra no existe");
   if (!(await exists(DB, "reports", [target.reportId]))) throw new Invalid("El informe no existe");
   const id = crypto.randomUUID();
   const stmts: Stmt[] = [
     DB.prepare(
-      `INSERT INTO documents (id, quote_id, service_id, lab_sample_id, report_id, category, name, mime, size, url, note, by_role, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, target.quoteId ?? null, target.serviceId ?? null, target.labSampleId ?? null, target.reportId ?? null, target.category,
+      `INSERT INTO documents (id, quote_id, client_id, service_id, lab_sample_id, report_id, category, name, mime, size, url, note, by_role, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, target.quoteId ?? null, target.clientId ?? null, target.serviceId ?? null, target.labSampleId ?? null, target.reportId ?? null, target.category,
       target.name, file?.mime ?? "", file?.bytes.byteLength ?? 0, target.url ?? "", target.note ?? "", origin.role, now),
     ...db.logStatements(DB, id, [{ field: "documento", old: null, new: target.name }], { ...origin, source: "documento agregado" }, now, "document"),
   ];
@@ -699,7 +789,7 @@ export async function removeDocument(DB: DB, id: string, now: string, origin: Ch
 export async function servicesFromItems(DB: DB, quote: db.Quote, only: number[] | undefined, stage: StageKey | undefined, now: string, origin: ChangeOrigin) {
   const existing = await DB.prepare("SELECT item_no FROM samples WHERE quote_id = ?").bind(quote.id).all<Row>();
   const taken = new Set(existing.results.map((r) => String(r.item_no)));
-  const bought = Boolean(quote.poReceivedAt) || quote.status === "comprada";
+  const bought = Boolean(quote.poReceivedAt) || quote.stage === "oc_recibida";
   const created: string[] = [];
   for (const [i, item] of quote.items.entries()) {
     const itemNo = String(i + 1);

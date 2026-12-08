@@ -1,4 +1,4 @@
-import type { ActivityTypeKey, QuoteStatusKey, StageKey } from "./catalog";
+import { STAGE_FOR_STATUS, statusForStage, type ActivityTypeKey, type CommercialStageKey, type QuoteStatusKey, type StageKey } from "./catalog";
 import type { ActivityFields, QuoteFields, QuoteItem, SampleFields } from "./schemas";
 
 export interface StageEvent {
@@ -11,6 +11,7 @@ export interface StageEvent {
 export interface QuoteEvent {
   id: number;
   status: QuoteStatusKey;
+  stage: CommercialStageKey;
   at: string | null;
   note: string;
 }
@@ -62,6 +63,7 @@ export interface Sample {
   nextAction: string;
   needsReview: boolean;
   source: string;
+  clientId: string | null;
   stage: StageKey;
   stageSince: string | null;
   deliveredAt: string | null;
@@ -89,6 +91,19 @@ export interface Quote {
   poNumber: string;
   acceptedAt: string | null;
   nextAction: string;
+  stage: CommercialStageKey;
+  clientId: string | null;
+  contactId: string | null;
+  contactEmail: string;
+  requestedAt: string | null;
+  sentAt: string | null;
+  validUntil: string | null;
+  subtotal: number | null;
+  discount: number | null;
+  probability: number | null;
+  nextFollowUpOn: string | null;
+  clientResponse: string;
+  rejectReason: string;
   createdAt: string;
   updatedAt: string;
   history: QuoteEvent[];
@@ -170,6 +185,18 @@ const QUOTE_COLUMNS: Record<keyof QuoteFields, string> = {
   poNumber: "po_number",
   acceptedAt: "accepted_at",
   nextAction: "next_action",
+  clientId: "client_id",
+  contactId: "contact_id",
+  contactEmail: "contact_email",
+  requestedAt: "requested_at",
+  sentAt: "sent_at",
+  validUntil: "valid_until",
+  subtotal: "subtotal",
+  discount: "discount",
+  probability: "probability",
+  nextFollowUpOn: "next_follow_up_on",
+  clientResponse: "client_response",
+  rejectReason: "reject_reason",
 };
 
 const ACTIVITY_COLUMNS: Record<keyof ActivityFields, string> = {
@@ -252,6 +279,7 @@ function toSample(r: Row, history: StageEvent[]): Sample {
     nextAction: str(r.next_action),
     needsReview: r.needs_review === 1,
     source: str(r.source),
+    clientId: (r.client_id as string | null) ?? null,
     stage: r.stage as StageKey,
     stageSince: (r.stage_since as string | null) ?? null,
     deliveredAt: (r.delivered_at as string | null) ?? null,
@@ -281,6 +309,19 @@ function toQuote(r: Row, history: QuoteEvent[]): Quote {
     poNumber: str(r.po_number),
     acceptedAt: (r.accepted_at as string | null) ?? null,
     nextAction: str(r.next_action),
+    stage: ((r.stage as CommercialStageKey | null) ?? STAGE_FOR_STATUS[r.status as QuoteStatusKey]),
+    clientId: (r.client_id as string | null) ?? null,
+    contactId: (r.contact_id as string | null) ?? null,
+    contactEmail: str(r.contact_email),
+    requestedAt: (r.requested_at as string | null) ?? null,
+    sentAt: (r.sent_at as string | null) ?? null,
+    validUntil: (r.valid_until as string | null) ?? null,
+    subtotal: (r.subtotal as number | null) ?? null,
+    discount: (r.discount as number | null) ?? null,
+    probability: (r.probability as number | null) ?? null,
+    nextFollowUpOn: (r.next_follow_up_on as string | null) ?? null,
+    clientResponse: str(r.client_response),
+    rejectReason: str(r.reject_reason),
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
     history,
@@ -311,7 +352,10 @@ function groupBy<E>(rows: Row[], key: string, map: (r: Row) => E): Map<string, E
 }
 
 const stageEvent = (e: Row): StageEvent => ({ id: e.id as number, stage: e.stage as StageKey, at: e.at as string | null, note: e.note as string });
-const quoteEvent = (e: Row): QuoteEvent => ({ id: e.id as number, status: e.status as QuoteStatusKey, at: e.at as string | null, note: e.note as string });
+const quoteEvent = (e: Row): QuoteEvent => ({
+  id: e.id as number, status: e.status as QuoteStatusKey, stage: (e.stage as CommercialStageKey | null) ?? STAGE_FOR_STATUS[e.status as QuoteStatusKey],
+  at: e.at as string | null, note: e.note as string,
+});
 
 // --- Tablero ------------------------------------------------------------------
 
@@ -326,7 +370,7 @@ export async function loadBoard(db: D1Database, activitySince: string) {
     db.prepare("SELECT * FROM samples ORDER BY created_at"),
     db.prepare("SELECT id, sample_id, stage, at, note FROM stage_events ORDER BY id"),
     db.prepare("SELECT * FROM quotes ORDER BY created_at"),
-    db.prepare("SELECT id, quote_id, status, at, note FROM quote_events ORDER BY id"),
+    db.prepare("SELECT id, quote_id, status, stage, at, note FROM quote_events ORDER BY id"),
     db.prepare("SELECT * FROM activities WHERE started_at >= ? OR ended_at IS NULL ORDER BY started_at").bind(activitySince),
   ]);
   const se = groupBy(stageEvents!.results as Row[], "sample_id", stageEvent);
@@ -662,31 +706,39 @@ export async function deleteSample(db: D1Database, id: string): Promise<boolean>
 export async function getQuote(db: D1Database, id: string): Promise<Quote | null> {
   const [quotes, events] = await db.batch([
     db.prepare("SELECT * FROM quotes WHERE id = ?").bind(id),
-    db.prepare("SELECT id, quote_id, status, at, note FROM quote_events WHERE quote_id = ? ORDER BY id").bind(id),
+    db.prepare("SELECT id, quote_id, status, stage, at, note FROM quote_events WHERE quote_id = ? ORDER BY id").bind(id),
   ]);
   const row = quotes!.results[0] as Row | undefined;
   return row ? toQuote(row, (events!.results as Row[]).map(quoteEvent)) : null;
 }
 
+/** Fechas que una etapa comercial llena solas si todavía no se habían capturado. */
+const STAGE_DATES = `
+  sent_at = CASE WHEN ?1 IN ('enviada','seguimiento','negociacion') AND sent_at IS NULL THEN ?2 ELSE sent_at END,
+  accepted_at = CASE WHEN ?1 IN ('aceptada','pendiente_oc','oc_recibida') AND accepted_at IS NULL THEN ?2 ELSE accepted_at END,
+  po_received_at = CASE WHEN ?1 = 'oc_recibida' AND po_received_at IS NULL THEN ?2 ELSE po_received_at END`;
+
 export async function createQuote(
   db: D1Database,
   fields: QuoteFields,
-  status: QuoteStatusKey,
+  stage: CommercialStageKey,
   note: string,
   at: string,
   now: string,
 ): Promise<string> {
   const id = crypto.randomUUID();
-  if (status === "comprada" && fields.poReceivedAt === undefined) fields = { ...fields, poReceivedAt: at };
+  const status = statusForStage(stage);
+  if (stage === "solicitud" && fields.requestedAt === undefined) fields = { ...fields, requestedAt: at };
   const { cols, values } = assignments(fields, QUOTE_COLUMNS);
-  const allCols = [...cols, "id", "status", "status_since", "created_at", "updated_at"];
+  const allCols = [...cols, "id", "status", "stage", "status_since", "created_at", "updated_at"];
   await db.batch([
     db
       .prepare(`INSERT INTO quotes (${allCols.join(", ")}) VALUES (${allCols.map(() => "?").join(", ")})`)
-      .bind(...values, id, status, at, now, now),
+      .bind(...values, id, status, stage, at, now, now),
+    db.prepare(`UPDATE quotes SET ${STAGE_DATES} WHERE id = ?3`).bind(stage, at, id),
     db
-      .prepare("INSERT INTO quote_events (quote_id, status, at, note, recorded_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, status, at, note, now),
+      .prepare("INSERT INTO quote_events (quote_id, status, stage, at, note, recorded_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, status, stage, at, note, now),
     bumpVersion(db),
   ]);
   return id;
@@ -712,28 +764,21 @@ export async function updateQuote(
   return changed(result);
 }
 
-export async function changeQuoteStatus(
+export async function changeQuoteStage(
   db: D1Database,
   id: string,
-  status: QuoteStatusKey,
+  stage: CommercialStageKey,
   note: string,
   at: string,
   now: string,
 ): Promise<boolean> {
+  const status = statusForStage(stage);
   const [result] = await db.batch([
+    // La fecha de envío, de aceptación y de llegada de la orden de compra toman la del cambio si faltaban.
+    db.prepare(`UPDATE quotes SET stage = ?1, status = ?4, status_since = ?2, updated_at = ?5, ${STAGE_DATES} WHERE id = ?3`).bind(stage, at, id, status, now),
     db
-      .prepare(
-        // Al comprarse, la llegada de la orden de compra toma esa fecha si no se había capturado.
-        `UPDATE quotes SET status = ?1, status_since = ?2, updated_at = ?3,
-           po_received_at = CASE WHEN ?1 = 'comprada' AND po_received_at IS NULL THEN ?2 ELSE po_received_at END
-         WHERE id = ?4`,
-      )
-      .bind(status, at, now, id),
-    db
-      .prepare(
-        "INSERT INTO quote_events (quote_id, status, at, note, recorded_at) SELECT id, ?, ?, ?, ? FROM quotes WHERE id = ?",
-      )
-      .bind(status, at, note, now, id),
+      .prepare("INSERT INTO quote_events (quote_id, status, stage, at, note, recorded_at) SELECT id, ?, ?, ?, ?, ? FROM quotes WHERE id = ?")
+      .bind(status, stage, at, note, now, id),
     bumpVersion(db),
   ]);
   return changed(result);
@@ -750,6 +795,8 @@ export async function deleteQuote(db: D1Database, id: string): Promise<boolean> 
     db.prepare("UPDATE reports SET quote_id = NULL WHERE quote_id = ?").bind(id),
     db.prepare("UPDATE comments SET quote_id = NULL WHERE quote_id = ?").bind(id),
     db.prepare("UPDATE documents SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE purchase_orders SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE billing SET quote_id = NULL WHERE quote_id = ?").bind(id),
     bumpVersion(db),
   ]);
   return changed(result);
