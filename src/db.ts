@@ -81,6 +81,14 @@ export interface Quote {
   statusSince: string | null;
   poReceivedAt: string | null;
   items: QuoteItem[];
+  contact: string;
+  consultant: string;
+  amount: number | null;
+  amountAccepted: number | null;
+  currency: string;
+  poNumber: string;
+  acceptedAt: string | null;
+  nextAction: string;
   createdAt: string;
   updatedAt: string;
   history: QuoteEvent[];
@@ -96,7 +104,7 @@ export interface Activity {
   sampleId: string | null;
 }
 
-type Row = Record<string, unknown>;
+export type Row = Record<string, unknown>;
 
 /** Campo de la API → columna, y conversión de booleanos (SQLite guarda 0/1). */
 const SAMPLE_COLUMNS: Record<keyof SampleFields, string> = {
@@ -154,6 +162,14 @@ const QUOTE_COLUMNS: Record<keyof QuoteFields, string> = {
   notes: "notes",
   poReceivedAt: "po_received_at",
   items: "items",
+  contact: "contact",
+  consultant: "consultant",
+  amount: "amount",
+  amountAccepted: "amount_accepted",
+  currency: "currency",
+  poNumber: "po_number",
+  acceptedAt: "accepted_at",
+  nextAction: "next_action",
 };
 
 const ACTIVITY_COLUMNS: Record<keyof ActivityFields, string> = {
@@ -165,7 +181,7 @@ const ACTIVITY_COLUMNS: Record<keyof ActivityFields, string> = {
   sampleId: "sample_id",
 };
 
-const toDb = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : Array.isArray(v) ? JSON.stringify(v) : v);
+export const toDb = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : Array.isArray(v) ? JSON.stringify(v) : v);
 
 function parseItems(v: unknown): QuoteItem[] {
   try {
@@ -177,17 +193,17 @@ function parseItems(v: unknown): QuoteItem[] {
 }
 
 /** Pares columna/valor de los campos presentes (los undefined no se tocan). */
-function assignments<T extends object>(fields: T, columns: Record<keyof T, string>) {
+export function assignments<T extends object>(fields: T, columns: Record<keyof T, string>) {
   const entries = Object.entries(fields).filter(([, v]) => v !== undefined) as [keyof T, unknown][];
   return { cols: entries.map(([k]) => columns[k]), values: entries.map(([, v]) => toDb(v)) };
 }
 
-const bumpVersion = (db: D1Database) =>
+export const bumpVersion = (db: D1Database) =>
   db.prepare("UPDATE meta SET value = value + 1 WHERE key = 'board_version'");
 
 const changed = (r: D1Result | undefined) => (r?.meta.changes ?? 0) > 0;
 
-const str = (v: unknown) => (v as string | null | undefined) ?? "";
+export const str = (v: unknown) => (v as string | null | undefined) ?? "";
 
 function toSample(r: Row, history: StageEvent[]): Sample {
   return {
@@ -257,6 +273,14 @@ function toQuote(r: Row, history: QuoteEvent[]): Quote {
     statusSince: (r.status_since as string | null) ?? null,
     poReceivedAt: (r.po_received_at as string | null) ?? null,
     items: parseItems(r.items),
+    contact: str(r.contact),
+    consultant: str(r.consultant),
+    amount: (r.amount as number | null) ?? null,
+    amountAccepted: (r.amount_accepted as number | null) ?? null,
+    currency: str(r.currency),
+    poNumber: str(r.po_number),
+    acceptedAt: (r.accepted_at as string | null) ?? null,
+    nextAction: str(r.next_action),
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
     history,
@@ -315,6 +339,8 @@ export async function loadBoard(db: D1Database, activitySince: string) {
 }
 
 // --- Muestras -----------------------------------------------------------------
+
+export const sampleFromRow = (r: Row): Sample => toSample(r, []);
 
 export async function listSamples(db: D1Database): Promise<Sample[]> {
   return (await loadBoard(db, "9999")).samples;
@@ -379,23 +405,30 @@ export interface Change {
   at: string;
 }
 
-const asText = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+const asText = (v: unknown) =>
+  v === null || v === undefined || v === "" ? null : Array.isArray(v) ? JSON.stringify(v) : String(v);
 
-/** Campos que cambian de verdad (valor nuevo distinto del actual). */
-export function diffSample(current: Sample, fields: SampleFields): { field: string; old: string | null; new: string | null }[] {
-  return (Object.entries(fields) as [keyof SampleFields, unknown][])
+export type Diff = { field: string; old: string | null; new: string | null };
+
+/** Campos que cambian de verdad (valor nuevo distinto del actual), de cualquier registro. */
+export function diffFields(current: object, fields: object): Diff[] {
+  const cur = current as Record<string, unknown>;
+  return Object.entries(fields)
     .filter(([, v]) => v !== undefined)
-    .map(([k, v]) => ({ field: k, old: asText(current[k as keyof Sample]), new: asText(v) }))
+    .map(([k, v]) => ({ field: k, old: asText(cur[k]), new: asText(v) }))
     .filter((d) => d.old !== d.new);
 }
 
-function logStatements(db: D1Database, entityId: string, diffs: ReturnType<typeof diffSample>, origin: ChangeOrigin, now: string) {
+export const diffSample = (current: Sample, fields: SampleFields): Diff[] => diffFields(current, fields);
+
+/** Renglones del historial de modificaciones (change_log) para un registro. */
+export function logStatements(db: D1Database, entityId: string, diffs: Diff[], origin: ChangeOrigin, now: string, entity = "sample") {
   return diffs.map((d) =>
     db
       .prepare(
-        "INSERT INTO change_log (entity, entity_id, field, old_value, new_value, by_role, source, at) VALUES ('sample', ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO change_log (entity, entity_id, field, old_value, new_value, by_role, source, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .bind(entityId, d.field, d.old, d.new, origin.role, origin.source, now),
+      .bind(entity, entityId, d.field, d.old, d.new, origin.role, origin.source, now),
   );
 }
 
@@ -423,12 +456,16 @@ export async function updateSample(
   return changed(result);
 }
 
-export async function listChanges(db: D1Database, entityId: string, limit = 200): Promise<Change[]> {
+export async function listChanges(db: D1Database, entityId: string, limit = 200, entity = "sample"): Promise<Change[]> {
   const rows = await db
-    .prepare("SELECT * FROM change_log WHERE entity = 'sample' AND entity_id = ? ORDER BY id DESC LIMIT ?")
-    .bind(entityId, limit)
+    .prepare("SELECT * FROM change_log WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT ?")
+    .bind(entity, entityId, limit)
     .all<Row>();
-  return rows.results.map((r) => ({
+  return rows.results.map(toChange);
+}
+
+export function toChange(r: Row): Change {
+  return {
     id: r.id as number,
     entity: r.entity as string,
     entityId: r.entity_id as string,
@@ -438,7 +475,7 @@ export async function listChanges(db: D1Database, entityId: string, limit = 200)
     byRole: r.by_role as string,
     source: r.source as string,
     at: r.at as string,
-  }));
+  };
 }
 
 // --- Importación de Excel ------------------------------------------------------------
@@ -587,7 +624,8 @@ export async function changeStage(
         `UPDATE samples SET
            conditioning_start = CASE WHEN ?1 = 'acondicionando' AND conditioning_start IS NULL THEN ?2 ELSE conditioning_start END,
            conditioning_end = CASE WHEN stage = 'acondicionando' AND ?1 <> 'acondicionando' AND conditioning_end IS NULL THEN ?2 ELSE conditioning_end END,
-           stage = ?1, stage_since = ?2, delivered_at = CASE WHEN ?1 = 'entregado' THEN ?2 ELSE NULL END, updated_at = ?4
+           stage = ?1, stage_since = ?2, updated_at = ?4,
+           delivered_at = CASE WHEN ?1 = 'entregado' THEN ?2 WHEN ?1 = 'cerrado' THEN COALESCE(delivered_at, ?2) ELSE NULL END
          WHERE id = ?3`,
       )
       .bind(stage, at, id, now),
@@ -607,6 +645,13 @@ export async function deleteSample(db: D1Database, id: string): Promise<boolean>
     db.prepare("DELETE FROM stage_events WHERE sample_id = ?").bind(id),
     db.prepare("UPDATE activities SET sample_id = NULL WHERE sample_id = ?").bind(id),
     db.prepare("DELETE FROM samples WHERE id = ?").bind(id),
+    // Sus vínculos y evaluaciones se van con él; las muestras, informes, comentarios y documentos se quedan.
+    db.prepare("DELETE FROM service_samples WHERE service_id = ?").bind(id),
+    db.prepare("DELETE FROM report_services WHERE service_id = ?").bind(id),
+    db.prepare("DELETE FROM evaluations WHERE service_id = ?").bind(id),
+    db.prepare("UPDATE specimens SET service_id = NULL WHERE service_id = ?").bind(id),
+    db.prepare("UPDATE comments SET service_id = NULL WHERE service_id = ?").bind(id),
+    db.prepare("UPDATE documents SET service_id = NULL WHERE service_id = ?").bind(id),
     bumpVersion(db),
   ]);
   return changed(result);
@@ -647,12 +692,21 @@ export async function createQuote(
   return id;
 }
 
-export async function updateQuote(db: D1Database, id: string, fields: QuoteFields, now: string): Promise<boolean> {
+export async function updateQuote(
+  db: D1Database,
+  id: string,
+  fields: QuoteFields,
+  now: string,
+  current?: Quote,
+  origin: ChangeOrigin = { role: "editor", source: "edición" },
+): Promise<boolean> {
   const { cols, values } = assignments(fields, QUOTE_COLUMNS);
+  const log = current ? logStatements(db, id, diffFields(current, fields), origin, now, "quote") : [];
   const [result] = await db.batch([
     db
       .prepare(`UPDATE quotes SET ${[...cols, "updated_at"].map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
       .bind(...values, now, id),
+    ...log,
     bumpVersion(db),
   ]);
   return changed(result);
@@ -692,6 +746,10 @@ export async function deleteQuote(db: D1Database, id: string): Promise<boolean> 
     db.prepare("UPDATE samples SET quote_id = NULL WHERE quote_id = ?").bind(id),
     db.prepare("UPDATE activities SET quote_id = NULL WHERE quote_id = ?").bind(id),
     db.prepare("DELETE FROM quotes WHERE id = ?").bind(id),
+    db.prepare("UPDATE lab_samples SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE reports SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE comments SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE documents SET quote_id = NULL WHERE quote_id = ?").bind(id),
     bumpVersion(db),
   ]);
   return changed(result);

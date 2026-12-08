@@ -4,27 +4,95 @@
  */
 
 /**
- * Etapas de una muestra, en orden. `phase` separa la parte administrativa
- * (antes de entregar probetas al consultor) de la evaluación.
- * `owner` dice de quién depende avanzar: "admin" o "tester" son de Rodrigo
- * si la muestra tiene marcada esa parte como suya; el resto es espera de otros.
- * `activity` es el tipo de actividad que se cronometra al trabajar en esa etapa.
+ * Etapas de un servicio, en orden. `column` es la gran columna del tablero Kanban (1 a 5) y cada
+ * etapa es una subetapa de su columna. `phase` separa la parte administrativa (antes de entregar
+ * probetas al consultor), la evaluación y el cierre. `owner` dice de quién depende avanzar: "admin"
+ * o "tester" son de Rodrigo si el servicio tiene marcada esa parte como suya; el resto es espera de
+ * otros. `activity` es el tipo de actividad que se cronometra al trabajar en esa etapa.
+ * `tech` y `doc` son el estado técnico y el documental que corresponden a la etapa.
+ * `applies` (opcional): la etapa solo se sugiere como siguiente si el campo tiene uno de esos valores
+ * (por ejemplo, "Pendiente de pago" solo si el pago está pendiente). Moverla a mano siempre se puede.
+ * Las claves de etapas anteriores (recibo_muestra, vobo, maquinado, probetas, recibido, acondicionando,
+ * prueba, reporte, revision, entregado) no cambian: el historial existente sigue igual.
  */
 export const STAGES = [
-  { key: "recibo_muestra", name: "Recibo de muestra", phase: "admin", owner: "admin", who: "Recibir material y hacer el recibo", activity: "recibo" },
-  { key: "vobo", name: "En VoBo", phase: "admin", owner: "cliente", who: "Espera el VoBo del cliente", activity: "maquinado" },
-  { key: "maquinado", name: "En maquinado", phase: "admin", owner: "taller", who: "Taller", activity: "maquinado" },
-  { key: "probetas", name: "Probetas listas", phase: "admin", owner: "admin", who: "Recoger y entregar a consultor" },
-  { key: "recibido", name: "Recibido por consultor", phase: "eval", owner: "tester", who: "Por iniciar acondicionamiento", activity: "prueba" },
-  { key: "acondicionando", name: "Acondicionando", phase: "eval", owner: "espera", who: "Tiempo de norma" },
-  { key: "prueba", name: "En prueba", phase: "eval", owner: "tester", who: "Consultor", activity: "prueba" },
-  { key: "reporte", name: "Elaborando reporte", phase: "eval", owner: "tester", who: "Consultor", activity: "reporte" },
-  { key: "revision", name: "En revisión", phase: "eval", owner: "par", who: "Revisión de par", activity: "revision" },
-  { key: "entregado", name: "Entregado", phase: "eval", owner: "nadie", who: "Liberado en Drive" },
+  // 1. Por iniciar
+  { key: "pendiente_oc", name: "Pendiente de orden de compra", column: 1, phase: "admin", owner: "cliente", who: "Espera la orden de compra", tech: "no_iniciado", doc: "pendiente", applies: { field: "poStatus", in: ["pendiente"] } },
+  { key: "pendiente_material", name: "Pendiente de material", column: 1, phase: "admin", owner: "cliente", who: "Espera el material del cliente", tech: "no_iniciado", doc: "pendiente", applies: { field: "materialStatus", in: ["", "sin_material", "parcial"] } },
+  { key: "material_recibido", name: "Material recibido", column: 1, phase: "admin", owner: "admin", who: "Revisar el material", activity: "recibo", tech: "no_iniciado", doc: "pendiente" },
+  { key: "recibo_muestra", name: "Elaboración de recibo de muestra", column: 1, phase: "admin", owner: "admin", who: "Hacer el recibo de muestra", activity: "recibo", tech: "no_iniciado", doc: "pendiente" },
+  { key: "vobo", name: "Pendiente de VoBo del cliente", column: 1, phase: "admin", owner: "cliente", who: "Espera el VoBo del cliente", activity: "maquinado", tech: "no_iniciado", doc: "pendiente" },
+  // 2. Preparación
+  { key: "pendiente_maquinado", name: "Pendiente de maquinado", column: 2, phase: "admin", owner: "admin", who: "Mandar orden de maquinado", activity: "maquinado", tech: "preparacion", doc: "pendiente", applies: { field: "machining", in: ["", "si"] } },
+  { key: "maquinado", name: "En maquinado", column: 2, phase: "admin", owner: "taller", who: "Taller", tech: "maquinado", doc: "pendiente", applies: { field: "machining", in: ["", "si"] } },
+  { key: "probetas", name: "Probetas listas", column: 2, phase: "admin", owner: "admin", who: "Recoger y entregar a consultor", tech: "preparacion", doc: "pendiente" },
+  { key: "recibido", name: "Recibido por consultor", column: 2, phase: "eval", owner: "tester", who: "Por iniciar", activity: "prueba", tech: "preparacion", doc: "pendiente" },
+  { key: "pendiente_acond", name: "Pendiente de acondicionamiento", column: 2, phase: "eval", owner: "tester", who: "Iniciar acondicionamiento", activity: "prueba", tech: "preparacion", doc: "pendiente" },
+  // 3. Evaluación
+  { key: "acondicionando", name: "En acondicionamiento", column: 3, phase: "eval", owner: "espera", who: "Tiempo de norma", tech: "acondicionamiento", doc: "pendiente" },
+  { key: "acond_terminado", name: "Acondicionamiento finalizado", column: 3, phase: "eval", owner: "tester", who: "Sacar del acondicionamiento", activity: "prueba", tech: "acondicionamiento", doc: "pendiente" },
+  { key: "pendiente_ensayo", name: "Pendiente de ensayo", column: 3, phase: "eval", owner: "tester", who: "Iniciar el ensayo", activity: "prueba", tech: "evaluacion", doc: "pendiente" },
+  { key: "prueba", name: "En prueba", column: 3, phase: "eval", owner: "tester", who: "Consultor", activity: "prueba", tech: "evaluacion", doc: "pendiente" },
+  { key: "evaluacion_terminada", name: "Evaluación finalizada", column: 3, phase: "eval", owner: "tester", who: "Pasar a informe", tech: "evaluacion_terminada", doc: "pendiente" },
+  // 4. Informes
+  { key: "pendiente_informe", name: "Pendiente de elaboración", column: 4, phase: "eval", owner: "tester", who: "Elaborar el informe", activity: "reporte", tech: "informe", doc: "pendiente" },
+  { key: "reporte", name: "Elaborando informe", column: 4, phase: "eval", owner: "tester", who: "Consultor", activity: "reporte", tech: "informe", doc: "elaboracion" },
+  { key: "revision", name: "En revisión", column: 4, phase: "eval", owner: "par", who: "Revisión de par", activity: "revision", tech: "revision", doc: "revision" },
+  { key: "correccion", name: "En corrección", column: 4, phase: "eval", owner: "tester", who: "Corregir el informe", activity: "reporte", tech: "informe", doc: "elaboracion" },
+  { key: "autorizacion", name: "Pendiente de autorización", column: 4, phase: "eval", owner: "firma", who: "Signatario autorizado", tech: "revision", doc: "revision" },
+  { key: "informe_terminado", name: "Informe terminado", column: 4, phase: "eval", owner: "admin", who: "Liberar el informe", tech: "autorizado", doc: "autorizado" },
+  // 5. Liberación y cierre
+  { key: "pendiente_oc_cierre", name: "Pendiente de orden de compra (cierre)", column: 5, phase: "cierre", owner: "cliente", who: "Espera la orden de compra", tech: "autorizado", doc: "liberacion", applies: { field: "poStatus", in: ["pendiente"] } },
+  { key: "pendiente_pago", name: "Pendiente de pago", column: 5, phase: "cierre", owner: "cliente", who: "Espera el pago", tech: "autorizado", doc: "liberacion", applies: { field: "paymentStatus", in: ["pendiente", "parcial"] } },
+  { key: "pendiente_admin", name: "Pendiente de autorización administrativa", column: 5, phase: "cierre", owner: "administracion", who: "Área administrativa", tech: "autorizado", doc: "liberacion", applies: { field: "paymentStatus", in: ["validacion"] } },
+  { key: "listo_envio", name: "Listo para envío", column: 5, phase: "cierre", owner: "admin", who: "Enviar el informe", tech: "autorizado", doc: "listo" },
+  { key: "entregado", name: "Informe enviado", column: 5, phase: "cierre", owner: "nadie", who: "Cerrar el servicio", tech: "finalizado", doc: "enviado", done: true },
+  { key: "cerrado", name: "Servicio cerrado", column: 5, phase: "cierre", owner: "nadie", who: "Terminado", tech: "finalizado", doc: "enviado", done: true },
 ] as const;
 
 export type StageKey = (typeof STAGES)[number]["key"];
 export const STAGE_KEYS = STAGES.map((s) => s.key) as [StageKey, ...StageKey[]];
+/** Etapas terminales: el informe ya se envió. */
+export const DONE_STAGES: StageKey[] = STAGES.filter((s) => "done" in s && s.done).map((s) => s.key);
+
+/** Las cinco grandes columnas del tablero Kanban. */
+export const BOARD_COLUMNS = [
+  { key: 1, name: "Por iniciar" },
+  { key: 2, name: "Preparación" },
+  { key: 3, name: "Evaluación" },
+  { key: 4, name: "Informes" },
+  { key: 5, name: "Liberación y cierre" },
+] as const;
+
+/** Las 10 etapas del tablero original (vista detallada). */
+export const CLASSIC_STAGES: StageKey[] = [
+  "recibo_muestra", "vobo", "maquinado", "probetas", "recibido", "acondicionando", "prueba", "reporte", "revision", "entregado",
+];
+
+/** Estado técnico (se calcula de la etapa). */
+export const TECH_STATUSES = [
+  { key: "no_iniciado", name: "No iniciado", tone: "idle" },
+  { key: "preparacion", name: "En preparación", tone: "progress" },
+  { key: "maquinado", name: "En maquinado", tone: "progress" },
+  { key: "acondicionamiento", name: "En acondicionamiento", tone: "progress" },
+  { key: "evaluacion", name: "En evaluación", tone: "progress" },
+  { key: "evaluacion_terminada", name: "Evaluación terminada", tone: "done" },
+  { key: "informe", name: "En elaboración de informe", tone: "progress" },
+  { key: "revision", name: "En revisión", tone: "review" },
+  { key: "autorizado", name: "Informe autorizado", tone: "done" },
+  { key: "finalizado", name: "Finalizado", tone: "done" },
+] as const;
+
+/** Estado de entrega documental (se calcula de la etapa). */
+export const DOC_STATUSES = [
+  { key: "pendiente", name: "Pendiente de informe", tone: "idle" },
+  { key: "elaboracion", name: "Informe en elaboración", tone: "progress" },
+  { key: "revision", name: "Informe en revisión", tone: "review" },
+  { key: "autorizado", name: "Informe autorizado", tone: "done" },
+  { key: "liberacion", name: "Pendiente de liberación", tone: "blocked" },
+  { key: "listo", name: "Listo para envío", tone: "pending" },
+  { key: "enviado", name: "Enviado", tone: "done" },
+] as const;
 
 /** Estados de una cotización (módulo administrativo). */
 export const QUOTE_STATUSES = [
@@ -173,6 +241,12 @@ export const SERVICE_FIELDS = [
   { key: "consultant", name: "Responsable", type: "text", group: "Servicio" },
   { key: "equipment", name: "Equipo", type: "text", group: "Servicio" },
   { key: "stage", name: "Etapa", type: "stage", group: "Servicio" },
+  // Calculados (no se editan): salen de la etapa, las evaluaciones y los estados administrativos.
+  { key: "techStatus", name: "Estado técnico", type: "computed", group: "Avance" },
+  { key: "docStatus", name: "Estado documental", type: "computed", group: "Avance" },
+  { key: "techProgress", name: "Avance técnico", type: "computed", group: "Avance" },
+  { key: "docProgress", name: "Avance documental", type: "computed", group: "Avance" },
+  { key: "adminProgress", name: "Avance administrativo", type: "computed", group: "Avance" },
   { key: "receivedAt", name: "Recepción de probetas", type: "date", group: "Fechas" },
   { key: "conditioningStart", name: "Inicio de acondicionamiento", type: "date", group: "Fechas" },
   { key: "conditioningEnd", name: "Fin de acondicionamiento", type: "date", group: "Fechas" },
@@ -188,3 +262,121 @@ export const SERVICE_FIELDS = [
   { key: "nextAction", name: "Próxima acción", type: "text", group: "Seguimiento" },
   { key: "notes", name: "Notas", type: "long", group: "Seguimiento" },
 ] as const;
+
+// --- Integración operativa (Fase 2) --------------------------------------------------------------
+
+/** Muestra física: estado de preparación. */
+export const PREP_STATUSES = [
+  { key: "sin_preparar", name: "Sin preparar", tone: "idle" },
+  { key: "en_preparacion", name: "En preparación", tone: "progress" },
+  { key: "lista", name: "Lista", tone: "done" },
+] as const;
+
+/** Muestra física: disposición final. */
+export const DISPOSITIONS = [
+  { key: "resguardo", name: "En resguardo", tone: "pending" },
+  { key: "devolucion", name: "Devuelta al cliente", tone: "done" },
+  { key: "scrap", name: "Dispuesta como scrap", tone: "done" },
+] as const;
+
+/** Lote de probetas. */
+export const SPECIMEN_STATUSES = [
+  { key: "por_preparar", name: "Por preparar", tone: "idle" },
+  { key: "en_maquinado", name: "En maquinado", tone: "progress" },
+  { key: "listas", name: "Listas", tone: "done" },
+  { key: "ensayadas", name: "Ensayadas", tone: "done" },
+  { key: "descartadas", name: "Descartadas", tone: "idle" },
+] as const;
+
+/** Evaluación (ensayo de un servicio sobre una muestra). */
+export const EVALUATION_STATUSES = [
+  { key: "pendiente", name: "Pendiente", tone: "idle" },
+  { key: "acondicionando", name: "En acondicionamiento", tone: "pending" },
+  { key: "en_prueba", name: "En prueba", tone: "progress" },
+  { key: "detenida", name: "Detenida", tone: "blocked" },
+  { key: "terminada", name: "Terminada", tone: "done" },
+] as const;
+
+export const REPORT_KINDS = [
+  { key: "resultados", name: "Informe de resultados" },
+  { key: "parcial", name: "Informe parcial" },
+  { key: "complementario", name: "Informe complementario" },
+  { key: "revision", name: "Reemisión / revisión" },
+] as const;
+
+export const DOCUMENT_CATEGORIES = [
+  { key: "cotizacion", name: "Cotización" },
+  { key: "orden_compra", name: "Orden de compra" },
+  { key: "recibo", name: "Recibo de muestra" },
+  { key: "orden_trabajo", name: "Orden de trabajo" },
+  { key: "fotografia", name: "Fotografía" },
+  { key: "ficha_tecnica", name: "Ficha técnica de material" },
+  { key: "cliente", name: "Documento del cliente" },
+  { key: "registro_ensayo", name: "Registro de ensayo" },
+  { key: "informe", name: "Informe de resultados" },
+  { key: "administrativo", name: "Comprobante o documento administrativo" },
+  { key: "otro", name: "Otro" },
+] as const;
+
+export const COMMENT_KINDS = [
+  { key: "comentario", name: "Comentario" },
+  { key: "comunicacion", name: "Comunicación con el cliente" },
+] as const;
+
+/** Tamaño máximo de un archivo adjunto (se guarda en la base en partes de 1 MB). */
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Reglas de negocio configurables. Cada una revisa un campo al pasar a la etapa `at` (o más allá)
+ * desde una anterior. `bad`: valores que la incumplen; un campo vacío (sin dato) no la incumple.
+ * En Configuración cada regla se pone en "no revisar", "avisar" o "bloquear".
+ */
+export const RULES = [
+  { key: "material_antes_de_preparar", name: "No pasar a Preparación sin material", at: "pendiente_maquinado", field: "materialStatus", bad: ["sin_material"], message: "El material no ha llegado" },
+  { key: "vobo_antes_de_maquinar", name: "No maquinar sin el VoBo del recibo", at: "maquinado", field: "receiptStatus", bad: ["pendiente", "vobo"], message: "El recibo no tiene VoBo" },
+  { key: "oc_antes_de_enviar", name: "No enviar el informe sin orden de compra", at: "listo_envio", field: "poStatus", bad: ["pendiente"], message: "Falta la orden de compra" },
+  { key: "pago_antes_de_enviar", name: "No enviar el informe sin pago resuelto", at: "listo_envio", field: "paymentStatus", bad: ["pendiente", "parcial", "validacion"], message: "El pago no está resuelto" },
+] as const;
+export const RULE_MODES = ["off", "warn", "block"] as const;
+export type RuleMode = (typeof RULE_MODES)[number];
+export const DEFAULT_RULE_MODE: RuleMode = "warn";
+
+/**
+ * Ponderación del avance técnico: cuánto pesa la preparación, el acondicionamiento y el ensayo.
+ * Se puede cambiar en Configuración, en general y por tipo de ensayo.
+ */
+export const DEFAULT_WEIGHTS = { prep: 25, cond: 25, test: 50 } as const;
+
+/** Todo el catálogo, como lo recibe la página (GET /api/v1/catalog) y lo usan las reglas del servidor. */
+export const CATALOG = {
+  stages: STAGES,
+  boardColumns: BOARD_COLUMNS,
+  classicStages: CLASSIC_STAGES,
+  techStatuses: TECH_STATUSES,
+  docStatuses: DOC_STATUSES,
+  quoteStatuses: QUOTE_STATUSES,
+  tests: TESTS,
+  conditioningLimits: CONDITIONING_LIMITS,
+  activityTypes: ACTIVITY_TYPES,
+  activityGroups: ACTIVITY_GROUPS,
+  followUpDays: FOLLOW_UP_DAYS,
+  serviceFields: SERVICE_FIELDS,
+  materialStatuses: MATERIAL_STATUSES,
+  receiptStatuses: RECEIPT_STATUSES,
+  poStatuses: PO_STATUSES,
+  paymentStatuses: PAYMENT_STATUSES,
+  reportStatuses: REPORT_STATUSES,
+  machiningOptions: MACHINING_OPTIONS,
+  prepStatuses: PREP_STATUSES,
+  dispositions: DISPOSITIONS,
+  specimenStatuses: SPECIMEN_STATUSES,
+  evaluationStatuses: EVALUATION_STATUSES,
+  reportKinds: REPORT_KINDS,
+  documentCategories: DOCUMENT_CATEGORIES,
+  commentKinds: COMMENT_KINDS,
+  maxDocumentBytes: MAX_DOCUMENT_BYTES,
+  rules: RULES,
+  ruleModes: RULE_MODES,
+  defaultRuleMode: DEFAULT_RULE_MODE,
+  defaultWeights: DEFAULT_WEIGHTS,
+};

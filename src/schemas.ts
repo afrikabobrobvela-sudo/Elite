@@ -1,7 +1,8 @@
 import { z } from "zod";
 import {
-  ACTIVITY_TYPE_KEYS, MACHINING_KEYS, MATERIAL_KEYS, PAYMENT_KEYS, PO_KEYS, QUOTE_STATUS_KEYS, RECEIPT_KEYS, REPORT_KEYS,
-  STAGE_KEYS,
+  ACTIVITY_TYPE_KEYS, COMMENT_KINDS, DISPOSITIONS, DOCUMENT_CATEGORIES, EVALUATION_STATUSES, MACHINING_KEYS, MATERIAL_KEYS,
+  PAYMENT_KEYS, PO_KEYS, PREP_STATUSES, QUOTE_STATUS_KEYS, RECEIPT_KEYS, REPORT_KEYS, REPORT_KINDS, RULE_MODES, RULES,
+  SPECIMEN_STATUSES, STAGE_KEYS,
 } from "./catalog";
 
 const text = (max: number) => z.string().trim().max(max);
@@ -134,6 +135,15 @@ export const quoteFields = z.object({
   notes: text(1000).optional(),
   poReceivedAt: isoDateTime.nullable().optional(),
   items: z.array(quoteItem).max(200).optional(),
+  // Expediente (Fase 2)
+  contact: text(200).optional(),
+  consultant: text(100).optional(),
+  amount: z.number().min(0).max(1e12).nullable().optional(),
+  amountAccepted: z.number().min(0).max(1e12).nullable().optional(),
+  currency: text(10).optional(),
+  poNumber: text(60).optional(),
+  acceptedAt: isoDateTime.nullable().optional(),
+  nextAction: text(300).optional(),
 });
 
 export const createQuote = quoteFields.extend({
@@ -168,9 +178,135 @@ export const updateActivity = activityFields.refine((v) => Object.keys(v).length
   message: "No hay campos para actualizar",
 });
 
+// --- Integración operativa (Fase 2) ----------------------------------------------------------------
+
+const keysOf = (list: readonly { key: string }[]) => list.map((x) => x.key) as [string, ...string[]];
+const id = z.string().max(64);
+const ids = z.array(id).max(300);
+
+/** Muestra física. `serviceIds`: los servicios (partidas) en los que se usa. */
+export const labSampleFields = z.object({
+  code: text(40).optional(),
+  receipt: text(40).optional(),
+  quoteId: id.nullable().optional(),
+  quote: text(40).optional(),
+  client: text(200).optional(),
+  partNumber: text(100).optional(),
+  material: text(200).optional(),
+  description: text(1000).optional(),
+  pieces: text(100).optional(),
+  specimenSize: text(100).optional(),
+  machining: optionalEnum(MACHINING_KEYS),
+  prepStatus: optionalEnum(keysOf(PREP_STATUSES)),
+  location: text(200).optional(),
+  disposition: optionalEnum(keysOf(DISPOSITIONS)),
+  retentionUntil: isoDay.nullable().optional(),
+  disposedAt: isoDateTime.nullable().optional(),
+  notes: text(2000).optional(),
+  serviceIds: ids.optional(),
+});
+
+export const specimenFields = z.object({
+  labSampleId: id.optional(),
+  serviceId: id.nullable().optional(),
+  label: text(100).optional(),
+  quantity: z.number().int().min(0).max(100000).nullable().optional(),
+  dimensions: text(100).optional(),
+  status: optionalEnum(keysOf(SPECIMEN_STATUSES)),
+  notes: text(1000).optional(),
+});
+
+export const evaluationFields = z.object({
+  serviceId: id.optional(),
+  labSampleId: id.nullable().optional(),
+  test: text(200).optional(),
+  responsible: text(100).optional(),
+  equipment: text(200).optional(),
+  conditioningStart: isoDateTime.nullable().optional(),
+  conditioningEnd: isoDateTime.nullable().optional(),
+  testStart: isoDateTime.nullable().optional(),
+  testEnd: isoDateTime.nullable().optional(),
+  status: z.enum(keysOf(EVALUATION_STATUSES)).optional(),
+  observations: text(2000).optional(),
+});
+
+/** Informe. `revisionNote` acompaña un cambio de estado en su historial de revisiones. */
+export const reportFields = z.object({
+  number: text(60).optional(),
+  quoteId: id.nullable().optional(),
+  kind: z.enum(keysOf(REPORT_KINDS)).optional(),
+  status: optionalEnum(REPORT_KEYS),
+  author: text(100).optional(),
+  reviewer: text(100).optional(),
+  authorizer: text(100).optional(),
+  issuedAt: isoDateTime.nullable().optional(),
+  sentAt: isoDateTime.nullable().optional(),
+  notes: text(2000).optional(),
+  serviceIds: ids.optional(),
+  sampleIds: ids.optional(),
+  revisionNote: text(500).optional(),
+});
+
+export const commentFields = z.object({
+  quoteId: id.nullable().optional(),
+  serviceId: id.nullable().optional(),
+  kind: z.enum(keysOf(COMMENT_KINDS)).optional(),
+  text: text(4000).min(1, "Escribe el comentario").optional(),
+  at: isoDateTime.optional(),
+});
+
+const nonEmpty = <T extends z.ZodObject>(schema: T) =>
+  schema.refine((v) => Object.keys(v).length > 0, { message: "No hay campos para actualizar" });
+
+/** Altas y cambios de los registros del expediente, por tipo. */
+export const records = {
+  "lab-samples": { create: labSampleFields, update: nonEmpty(labSampleFields) },
+  specimens: { create: specimenFields.extend({ labSampleId: id }), update: nonEmpty(specimenFields) },
+  evaluations: { create: evaluationFields.extend({ serviceId: id }), update: nonEmpty(evaluationFields) },
+  reports: { create: reportFields, update: nonEmpty(reportFields) },
+  comments: { create: commentFields.extend({ text: text(4000).min(1, "Escribe el comentario") }), update: nonEmpty(commentFields) },
+} as const;
+export type RecordKind = keyof typeof records;
+
+/** Dónde se adjunta un documento. */
+export const documentTarget = z.object({
+  quoteId: id.nullable().optional(),
+  serviceId: id.nullable().optional(),
+  labSampleId: id.nullable().optional(),
+  reportId: id.nullable().optional(),
+  category: z.enum(keysOf(DOCUMENT_CATEGORIES)).default("otro"),
+  name: text(200).min(1, "Falta el nombre del archivo"),
+  note: text(500).optional(),
+});
+
+/** Enlace externo (Drive, SharePoint…) en lugar de un archivo subido. */
+export const documentLink = documentTarget.extend({
+  url: z.url({ protocol: /^https?$/, message: "El enlace debe empezar con https://" }).max(2000),
+});
+
+const weights = z.object({ prep: z.number().min(0).max(100), cond: z.number().min(0).max(100), test: z.number().min(0).max(100) })
+  .refine((w) => w.prep + w.cond + w.test > 0, { message: "La ponderación no puede sumar cero" });
+
+/** Configuración: modo de cada regla de negocio y ponderaciones del avance técnico. */
+export const settingsSchemas = {
+  rules: z.partialRecord(z.enum(keysOf(RULES)), z.enum(RULE_MODES)),
+  weights: z.object({ default: weights.optional(), byTest: z.record(text(200), weights).optional() }),
+} as const;
+
+/** Crear los servicios de las partidas de una cotización. */
+export const servicesFromItems = z.object({
+  items: z.array(z.number().int().min(1).max(500)).max(200).optional(),
+  stage: z.enum(STAGE_KEYS).optional(),
+});
+
 export const login = z.object({ password: z.string().min(1).max(200) });
 
 export type SampleFields = z.infer<typeof sampleFields>;
 export type QuoteFields = z.infer<typeof quoteFields>;
 export type QuoteItem = z.infer<typeof quoteItem>;
 export type ActivityFields = z.infer<typeof activityFields>;
+export type LabSampleFields = z.infer<typeof labSampleFields>;
+export type SpecimenFields = z.infer<typeof specimenFields>;
+export type EvaluationFields = z.infer<typeof evaluationFields>;
+export type ReportFields = z.infer<typeof reportFields>;
+export type CommentFields = z.infer<typeof commentFields>;

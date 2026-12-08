@@ -7,10 +7,13 @@ import { bindMasterControls, renderMaster } from "./js/master.js";
 import { demoApi, setDemoRole, startDemo, stopDemo } from "./js/demo.js";
 import { bindProductivityControls, renderProductivity } from "./js/productivity.js";
 import { bindQuoteControls, quotesDue, renderQuotes } from "./js/quotes.js";
+import "./js/expediente.js";
+import { bindSettingsControls, renderSettings } from "./js/settings.js";
+import { renderRegistry } from "./js/registry.js";
 import { bindSampleControls, renderSamples } from "./js/samples.js";
 
 const POLL_MS = 10_000;
-const VIEWS = ["servicios", "muestras", "cotizaciones", "productividad", "importar", "config"];
+const VIEWS = ["servicios", "muestras", "cotizaciones", "recibos", "informes", "productividad", "importar", "config"];
 const TITLES = {
   servicios: "Control maestro de servicios",
   muestras: "Tablero Kanban",
@@ -18,6 +21,8 @@ const TITLES = {
   productividad: "Mi productividad",
   importar: "Importación y exportación",
   config: "Configuración",
+  recibos: "Muestras y recibos",
+  informes: "Informes de resultados",
 };
 state.view = "servicios";
 
@@ -71,6 +76,8 @@ function render() {
   if (state.view === "muestras") renderSamples();
   if (state.view === "cotizaciones") renderQuotes();
   if (state.view === "productividad") renderProductivity();
+  if (state.view === "config") renderSettings();
+  if (state.view === "recibos" || state.view === "informes") renderRegistry(state.view);
 }
 
 function setLive(s) {
@@ -249,10 +256,10 @@ $("q").addEventListener("keydown", (e) => {
 // Abrir el detalle de cualquier tarjeta o renglón con data-open.
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-open]");
-  if (el) openSheet(el.dataset.open, el.dataset.id);
+  if (el) openSheet(el.dataset.open, el.dataset.id, el.dataset.tab ? { tab: el.dataset.tab } : {});
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.dataset?.open && e.target.tagName !== "BUTTON") openSheet(e.target.dataset.open, e.target.dataset.id);
+  if (e.key === "Enter" && e.target.dataset?.open && e.target.tagName !== "BUTTON") openSheet(e.target.dataset.open, e.target.dataset.id, e.target.dataset.tab ? { tab: e.target.dataset.tab } : {});
   if (e.key === "Escape") closeSheet();
 });
 $("q").addEventListener("input", (e) => {
@@ -267,6 +274,7 @@ bindSampleControls();
 bindQuoteControls();
 bindProductivityControls();
 bindMasterControls();
+bindSettingsControls();
 bindImporterControls();
 
 (async () => {

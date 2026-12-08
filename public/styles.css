@@ -428,3 +428,84 @@ table.prev .why{font-size:.78rem;color:var(--st-review);min-width:160px}
 }
 .grp-h{margin:6px 0 0;font-size:.72rem;text-transform:uppercase;letter-spacing:.07em;color:var(--accent);border-bottom:1px solid var(--line);padding-bottom:2px}
 @media (max-width:720px){.quick{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.quick button{flex:none}.toolbar #masterCollapse,.toolbar #masterExpand{display:none}}
+
+/* Kanban de 5 columnas: subetapas, carriles y arrastrar y soltar */
+.board.kb{display:flex;gap:10px;align-items:stretch;min-width:min-content}
+.board.kb>.col,.board.kb>.col-h{flex:1 1 230px;min-width:230px}
+.board.kb>.col.open,.board.kb>.col-h.open{min-width:360px}
+.board.kb.detail{display:grid;grid-template-columns:repeat(var(--cols,10),minmax(190px,1fr))}
+.board.kb.detail>.col,.board.kb.detail>.col-h{min-width:0}
+.kanban{display:flex;flex-direction:column;gap:8px;min-width:min-content}
+.board.heads{padding-bottom:2px;flex-wrap:nowrap}
+.board.kb.heads:not(.detail){align-items:end}
+.col-h{display:flex;flex-direction:column;gap:2px;padding:0 4px}
+.col-h h2{font-family:var(--f-display);font-size:.95rem;font-weight:600;margin:2px 0;display:flex;justify-content:space-between;gap:6px;align-items:baseline}
+.col-h .n{font-family:var(--f-mono);font-size:.78rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:0 7px}
+.col-h .link{align-self:flex-start}
+.lane-h{margin:14px 0 6px;font-family:var(--f-display);font-size:1rem;display:flex;gap:8px;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:3px}
+.lane-h small{font-family:var(--f-mono);font-size:.75rem;color:var(--muted)}
+.sub{display:flex;flex-direction:column;gap:6px;border-radius:6px;padding:4px}
+.sub h4{margin:0;display:flex;justify-content:space-between;gap:6px;font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.sub h4 .n{font-family:var(--f-mono)}
+.sub.is-empty{opacity:.65;min-height:28px}
+.subcounts{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:.72rem;color:var(--muted);padding:0 4px}
+.subcounts b{font-family:var(--f-mono);color:var(--fg)}
+.card .meta{font-size:.76rem;color:var(--muted);overflow-wrap:anywhere}
+.card .std{font-weight:400;font-size:.76rem;color:var(--muted)}
+.card .next{font-size:.78rem;font-style:italic}
+.card .block{font-size:.76rem;border-radius:6px;padding:2px 6px;background:var(--st-pending-bg);color:var(--st-pending)}
+.card .block.block{background:var(--st-blocked-bg);color:var(--st-blocked)}
+.card .tag{white-space:normal}
+.row.tight{gap:6px}
+.card.dragging{opacity:.45}
+.drop-on{outline:2px dashed var(--accent);outline-offset:-2px;background:color-mix(in srgb,var(--accent) 8%,var(--sunk))}
+.phase.cierre{border-bottom-color:var(--st-done)}
+@media (max-width:720px){
+  .board.kb{flex-direction:column;min-width:0}
+  .board.kb>.col,.board.kb>.col-h,.board.kb>.col.open{min-width:0}
+  .board.heads{display:none}
+  .board.kb.detail{grid-template-columns:1fr}
+  .board.kb .col::before{content:attr(aria-label);font-family:var(--f-display);font-weight:600;font-size:.9rem;padding:0 4px}
+}
+
+/* Expediente de cotización */
+.sheet.wide{width:min(760px,100%)}
+.sheet.wide.full{width:100%}
+.sheet-tabs{position:sticky;top:calc(-20px - env(safe-area-inset-top,0px));z-index:1;background:var(--bg);margin:0 -16px;padding:0 16px}
+.sheet-tabs small{font-family:var(--f-mono);font-size:.72rem;color:var(--muted)}
+.dossier-head{display:flex;flex-direction:column;gap:8px}
+.progress4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 12px;font-size:.78rem;color:var(--muted)}
+.progress4>span{display:flex;flex-direction:column;gap:2px}
+.progress4 .pbar{width:100%}
+.facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 14px;margin:0}
+.facts div{min-width:0}
+.facts dt{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.facts dd{margin:0;font-size:.9rem;overflow-wrap:anywhere}
+.callout{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--st-pending-bg);border-radius:8px;padding:8px 12px;font-size:.88rem}
+details.rec-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface)}
+details.rec-item+details.rec-item{margin-top:8px}
+details.rec-item>summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+details.rec-item[open]>summary{margin-bottom:10px}
+details.rec-item>form{margin-bottom:10px}
+.sub-sec{border-top:1px dashed var(--line);padding-top:8px;display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.sub-sec h5{margin:0;font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+form.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sheet:not(.wide) form.grid.three{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.checks.ids{display:flex;flex-wrap:wrap;gap:4px 14px;border:1px solid var(--line);border-radius:6px;padding:6px 10px;margin:0}
+.checks.ids legend{font-size:.82rem;color:var(--muted);padding:0 4px}
+.feed{list-style:none;margin:0;padding:0;font-size:.85rem}
+.feed li{display:grid;grid-template-columns:9.5em auto 1fr;gap:4px 8px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line)}
+.feed .when{font-size:.76rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.feed del{color:var(--muted)}
+.dtable{border-collapse:collapse;width:100%;font-size:.84rem}
+.dtable th,.dtable td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.dtable thead th{position:sticky;top:0;background:var(--sunk);font-size:.74rem;color:var(--muted)}
+.docs li{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:4px 0;border-bottom:1px solid var(--line);font-size:.86rem}
+@media (max-width:720px){
+  .progress4{grid-template-columns:1fr 1fr}
+  form.grid.three{grid-template-columns:1fr}
+  .feed li{grid-template-columns:1fr}
+}
+.dtable tr.click{cursor:pointer} .dtable tr.click:hover td{background:var(--sunk)}
+.sheet>*{flex-shrink:0}
+label.check>input{width:auto!important;flex:none}

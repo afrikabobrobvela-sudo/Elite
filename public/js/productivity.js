@@ -1,7 +1,7 @@
 // Mi productividad: carga actual, horas por actividad, gráficas y línea del tiempo.
 import { businessDaysBetween } from "/business-days.js";
 import {
-  $, activityMs, activityTypeOf, applySizes, esc, fmtDayLabel, fmtHours, fmtTime, isMine, quoteById, quoteStatusOf,
+  $, activityMs, activityTypeOf, applySizes, esc, fmtDayLabel, fmtHours, fmtTime, isDone, isMine, quoteById, quoteStatusOf,
   sampleById, stageOf, state,
 } from "./core.js";
 import { adminSpan } from "./quotes.js";
@@ -57,7 +57,7 @@ export function renderProductivity() {
   const pct = (ms) => (totalMs ? Math.round((100 * ms) / totalMs) + "%" : "–");
 
   // Carga actual
-  const active = state.samples.filter((s) => s.stage !== "entregado");
+  const active = state.samples.filter((s) => !isDone(s));
   $("pMine").textContent = active.filter(isMine).length;
   $("pWaiting").textContent = active.filter((s) => !isMine(s)).length;
   $("pQuotes").textContent = state.quotes.filter((q) => ["elaboracion", "seguimiento"].includes(q.status)).length;
