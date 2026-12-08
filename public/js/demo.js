@@ -38,8 +38,25 @@ function stepBusiness(d, n, r) {
   return out;
 }
 
+const statusOf = (catalog, stage) => catalog.commercialStages.find((s) => s.key === stage)?.status ?? stage;
+
+/** Precios de lista ficticios por prueba (MXN, sin IVA). */
+const PRICES = {
+  "Flamabilidad Horizontal": 1800, FTIR: 2200, "Color y Brillo": 900, VICAT: 1600, "Prueba de Flexión": 1400, "Prueba de Tensión": 1500,
+  "Prueba de Impacto": 1300, "Caída de Bola": 1100, PV1200: 4500, Densidad: 800, Cenizas: 950, Formaldehídos: 3200, Olor: 2600, Fogging: 3800,
+};
+
+/** Campos comerciales de una cotización con su valor vacío, como los guarda el servidor. */
+const QUOTE_DEFAULTS = {
+  number: "", client: "", salesRep: "", tests: "", items: [], notes: "", poReceivedAt: null, contact: "", consultant: "", amount: null,
+  amountAccepted: null, currency: "", poNumber: "", acceptedAt: null, nextAction: "", clientId: null, contactId: null, contactEmail: "",
+  requestedAt: null, sentAt: null, validUntil: null, subtotal: null, discount: null, probability: null, nextFollowUpOn: null,
+  clientResponse: "", rejectReason: "",
+};
+
 function generate(catalog, now) {
   const r = rng(20261005);
+  const r2 = rng(20261208); // decisiones comerciales (Fase 3), aparte para no cambiar el resto de los datos
   const tests = catalog.tests;
   const pick = (list) => list[Math.floor(r() * list.length)];
   const nowMs = now.getTime();
@@ -62,21 +79,39 @@ function generate(catalog, now) {
         id: newId(), number: `D26.${n++}`, client: pick(CLIENTS), salesRep: pick(SELLERS),
         tests: "", items: qTests.map((test) => ({ test, quantity: 1 + Math.floor(r() * 6) })), notes: "", history: [],
       };
-      const path = [["elaboracion", created]];
+      const path = [[r2() < 0.25 ? "solicitud" : "elaboracion", created]];
+      if (path[0][0] === "solicitud") path.push(["elaboracion", new Date(created.getTime() + (2 + Math.floor(r2() * 20)) * 36e5)]);
       let t = stepBusiness(created, r() < 0.6 ? 0 : 1, r);
-      if (t <= created) t = new Date(created.getTime() + 2 * 36e5);
+      if (t <= path.at(-1)[1]) t = new Date(path.at(-1)[1].getTime() + 2 * 36e5);
       path.push(["enviada", t]);
       if (r() < 0.6) path.push(["seguimiento", (t = stepBusiness(t, 2 + Math.floor(r() * 3), r))]);
+      if (r2() < 0.25) path.push(["negociacion", (t = stepBusiness(t, 1 + Math.floor(r2() * 2), r2))]);
       const fate = r();
-      if (fate < 0.65) path.push(["comprada", (t = stepBusiness(t, 1 + Math.floor(r() * 3), r))]);
-      else if (fate < 0.8) path.push(["perdida", (t = stepBusiness(t, 3 + Math.floor(r() * 4), r))]);
+      if (fate < 0.65) {
+        if (r2() < 0.35) path.push([r2() < 0.5 ? "aceptada" : "pendiente_oc", (t = stepBusiness(t, 1, r2))]);
+        path.push(["oc_recibida", (t = stepBusiness(t, 1 + Math.floor(r() * 3), r))]);
+      } else if (fate < 0.8) path.push([r2() < 0.75 ? "rechazada" : "cancelada", (t = stepBusiness(t, 3 + Math.floor(r() * 4), r))]);
       const done = path.filter(([, at]) => at.getTime() <= nowMs);
-      q.history = done.map(([status, at]) => ev({ status, at: at.toISOString(), note: "" }));
+      q.history = done.map(([stage, at]) => ev({ status: statusOf(catalog, stage), stage, at: at.toISOString(), note: "" }));
       const last = q.history[q.history.length - 1];
-      const bought = q.history.find((h) => h.status === "comprada");
-      Object.assign(q, { status: last.status, statusSince: last.at, poReceivedAt: bought?.at ?? null, createdAt: q.history[0].at, updatedAt: last.at });
+      const bought = q.history.find((h) => h.stage === "oc_recibida");
+      const first = (keys) => q.history.find((h) => keys.includes(h.stage))?.at ?? null;
+      // Importes ficticios: precio de lista por prueba × cantidad, IVA incluido.
+      q.items = q.items.map((it) => ({ ...it, unitPrice: PRICES[it.test] ?? 1500 }));
+      const total = Math.round(q.items.reduce((a, it) => a + it.unitPrice * it.quantity, 0) * 1.16 * 100) / 100;
+      const won = ["aceptada", "pendiente_oc", "oc_recibida"].includes(last.stage);
+      Object.assign(q, {
+        ...QUOTE_DEFAULTS, ...q,
+        stage: last.stage, status: last.status, statusSince: last.at, poReceivedAt: bought?.at ?? null, createdAt: q.history[0].at, updatedAt: last.at,
+        requestedAt: first(["solicitud"]), sentAt: first(["enviada", "seguimiento", "negociacion"]), acceptedAt: first(["aceptada", "pendiente_oc", "oc_recibida"]),
+        validUntil: isoDay(new Date(Date.parse(q.history[0].at) + 30 * 864e5)), amount: total, subtotal: Math.round((total / 1.16) * 100) / 100,
+        discount: null, amountAccepted: won ? (r2() < 0.2 ? Math.round(total * 0.9 * 100) / 100 : total) : null, currency: "MXN",
+        probability: ["solicitud", "elaboracion", "enviada", "seguimiento", "negociacion"].includes(last.stage) ? 30 + 10 * Math.floor(r2() * 6) : null,
+        rejectReason: last.stage === "rechazada" ? pick3(r2, ["Precio (dato ficticio)", "Tiempo de entrega (dato ficticio)", "Eligió otro laboratorio (dato ficticio)"]) : "",
+        poNumber: bought ? `OC-D${q.number.slice(4)}` : "",
+      });
       quotes.push(q);
-      if (q.status === "comprada") q.items.forEach((it, i) => samples.push(makeSample(r, it.test, q, new Date(last.at), nowMs, true, i + 1, it.quantity)));
+      if (q.stage === "oc_recibida") q.items.forEach((it, i) => samples.push(makeSample(r, it.test, q, new Date(last.at), nowMs, true, i + 1, it.quantity)));
     }
   }
   // Muestras que llegan de otros vendedores: lo administrativo no es de Rodrigo.
@@ -96,7 +131,51 @@ function generate(catalog, now) {
   }
   const extras = makeExtras(r, catalog, quotes, samples);
   for (const s of samples) delete s.at;
-  return { quotes, samples, activities: makeActivities(r, quotes, samples, start, now), ...extras };
+  const commercial = makeCommercial(r2, quotes, samples, extras, nowMs);
+  return { quotes, samples, activities: makeActivities(r, quotes, samples, start, now), ...extras, ...commercial };
+}
+
+/** Fichas de clientes con contactos, órdenes de compra, facturas y pagos (todo ficticio). */
+function makeCommercial(r, quotes, samples, extras, nowMs) {
+  const clients = CLIENTS.map((name, i) => ({
+    ...CLIENT_DEFAULTS, id: newId(), name: name + " S.A. de C.V.", tradeName: name, industry: pick3(r, ["Automotriz", "Empaque", "Textil", "Plásticos"]),
+    email: `compras${i + 1}@example.com`, source: "Demo", createdAt: new Date(nowMs - 90 * 864e5).toISOString(), updatedAt: new Date(nowMs - 90 * 864e5).toISOString(),
+  }));
+  const byName = new Map(CLIENTS.map((n, i) => [n, clients[i]]));
+  const contacts = clients.flatMap((c, i) => Array.from({ length: 1 + Math.floor(r() * 2) }, (_, k) => ({
+    id: newId(), clientId: c.id, name: `${pick3(r, ["Laura", "Jorge", "Mónica", "Ricardo", "Paola"])} (demo ${i + 1}.${k + 1})`, role: pick3(r, ["Compras", "Calidad", "Ingeniería"]),
+    email: `contacto${i + 1}${k + 1}@example.com`, phone: "", notes: "", createdAt: c.createdAt, updatedAt: c.createdAt,
+  })));
+  for (const x of [...quotes, ...samples, ...extras.labSamples]) {
+    const c = byName.get(x.client);
+    if (c) { x.client = c.name; x.clientId = c.id; }
+  }
+  for (const q of quotes) {
+    const k = contacts.find((x) => x.clientId === q.clientId);
+    if (k) Object.assign(q, { contactId: k.id, contact: k.name, contactEmail: k.email });
+    if (["enviada", "seguimiento", "negociacion"].includes(q.stage) && r() < 0.4) q.nextFollowUpOn = isoDay(new Date(nowMs + (Math.floor(r() * 6) - 2) * 864e5));
+  }
+  const purchaseOrders = [];
+  const billing = [];
+  for (const q of quotes.filter((x) => x.stage === "oc_recibida")) {
+    const p = { id: newId(), number: q.poNumber, quoteId: q.id, clientId: q.clientId, receivedAt: q.poReceivedAt, amount: q.amountAccepted, currency: "MXN", status: "recibida", notes: "", source: "Demo", createdAt: q.poReceivedAt, updatedAt: q.poReceivedAt };
+    purchaseOrders.push(p);
+    const age = (nowMs - Date.parse(p.receivedAt)) / 864e5;
+    if (age > 7 && r() < 0.7) {
+      const at = new Date(Date.parse(p.receivedAt) + 5 * 864e5).toISOString();
+      billing.push({ id: newId(), kind: "factura", quoteId: q.id, purchaseOrderId: p.id, clientId: q.clientId, number: `FD-${billing.length + 100}`, amount: p.amount, currency: "MXN", at, notes: "", createdAt: at, updatedAt: at });
+      p.status = "facturada";
+      if (age > 20 && r() < 0.6) {
+        const paid = new Date(Date.parse(at) + 12 * 864e5).toISOString();
+        billing.push({ id: newId(), kind: "pago", quoteId: q.id, purchaseOrderId: p.id, clientId: q.clientId, number: `Transferencia ${billing.length + 1}`, amount: p.amount, currency: "MXN", at: paid, notes: "", createdAt: paid, updatedAt: paid });
+        p.status = "pagada";
+      }
+    }
+  }
+  for (const q of quotes.filter((x) => ["seguimiento", "negociacion"].includes(x.stage))) {
+    if (r() < 0.5) extras.comments.push({ id: newId(), quoteId: q.id, clientId: q.clientId, serviceId: null, kind: "llamada", text: "Llamada de seguimiento: el cliente revisa la propuesta (dato ficticio).", at: q.statusSince, byRole: "editor", createdAt: q.statusSince });
+  }
+  return { clients, contacts, purchaseOrders, billing };
 }
 
 /** Muestras físicas, informes, evaluaciones y comentarios a partir de los servicios generados. */
@@ -157,6 +236,11 @@ function makeExtras(r, catalog, quotes, samples) {
   return { labSamples, specimens: [], evaluations, reports, comments, documents: [], settings: { rules: {}, weights: {} } };
 }
 
+const CLIENT_DEFAULTS = { name: "", tradeName: "", taxId: "", phone: "", email: "", address: "", industry: "", nextActivity: "", nextActivityOn: null, notes: "", source: "" };
+const CONTACT_DEFAULTS = { clientId: null, name: "", role: "", email: "", phone: "", notes: "" };
+const PO_DEFAULTS = { number: "", quoteId: null, clientId: null, receivedAt: null, amount: null, currency: "", status: "recibida", notes: "", source: "" };
+const BILLING_DEFAULTS = { kind: "factura", quoteId: null, purchaseOrderId: null, clientId: null, number: "", amount: null, currency: "", at: null, notes: "" };
+
 const LAB_DEFAULTS = {
   code: "", receipt: "", quoteId: null, quote: "", client: "", partNumber: "", material: "", description: "", pieces: "", specimenSize: "",
   machining: "", prepStatus: "", location: "", disposition: "", retentionUntil: null, disposedAt: null, notes: "", source: "",
@@ -172,7 +256,11 @@ const RECORDS = {
   specimens: { coll: "specimens", entity: "specimen", defaults: SPEC_DEFAULTS, name: "Probetas" },
   evaluations: { coll: "evaluations", entity: "evaluation", defaults: EVAL_DEFAULTS, name: "Evaluación" },
   reports: { coll: "reports", entity: "report", defaults: REPORT_DEFAULTS, name: "Informe" },
-  comments: { coll: "comments", entity: "comment", defaults: { quoteId: null, serviceId: null, kind: "comentario", text: "", at: null }, name: "Comentario" },
+  comments: { coll: "comments", entity: "comment", defaults: { quoteId: null, clientId: null, serviceId: null, kind: "comentario", text: "", at: null }, name: "Comentario" },
+  clients: { coll: "clients", entity: "client", defaults: CLIENT_DEFAULTS, name: "Cliente" },
+  contacts: { coll: "contacts", entity: "contact", defaults: CONTACT_DEFAULTS, name: "Contacto" },
+  "purchase-orders": { coll: "purchaseOrders", entity: "purchase_order", defaults: PO_DEFAULTS, name: "Orden de compra" },
+  billing: { coll: "billing", entity: "billing", defaults: BILLING_DEFAULTS, name: "Factura o pago" },
 };
 
 /** Campos del Control maestro con su valor vacío, como los guarda el servidor. */
@@ -180,7 +268,7 @@ const SERVICE_DEFAULTS = {
   itemNo: "", quantity: null, description: "", standardVersion: "", clientSpec: "", acceptance: "", partNumber: "", material: "",
   pieces: "", specimenSize: "", machining: "", workOrder: "", equipment: "", testStart: null, testEnd: null, reportNo: "",
   reportStatus: "", reportSentAt: null, finishedAt: null, materialStatus: "", receiptStatus: "", receiptApprovedAt: null,
-  poStatus: "", paymentStatus: "", notes: "", nextAction: "", needsReview: false, source: "",
+  poStatus: "", paymentStatus: "", notes: "", nextAction: "", needsReview: false, source: "", clientId: null,
 };
 let reportSeq = 900;
 
@@ -329,6 +417,9 @@ export function startDemo(catalog, asRole = "editor") {
   evSeq = 0;
   role = asRole;
   db = generate(catalog, new Date());
+  // Las cotizaciones aceptadas que esperan su OC ya tienen sus servicios (como al aceptarlas).
+  for (const q of db.quotes) if (q.stage === "aceptada" || q.stage === "pendiente_oc") servicesFromItems(q, {}, q.statusSince);
+  syncClients(new Date().toISOString());
   changeLog = [];
   version++;
 }
@@ -452,10 +543,77 @@ function changeStage(s, stage, note, at) {
   s.history.push(ev({ stage, at, note: note || "" }));
 }
 
-function changeStatus(q, status, note, at) {
-  Object.assign(q, { status, statusSince: at, updatedAt: at });
-  if (status === "comprada" && !q.poReceivedAt) q.poReceivedAt = at;
-  q.history.push(ev({ status, at, note: note || "" }));
+const groupOfStage = (stage) => cat.commercialStages.find((s) => s.key === stage)?.group;
+
+/** Cambio de etapa comercial (como db.changeQuoteStage + commercial.moveQuote en el servidor). */
+function changeStatus(q, stage, note, at, now = at) {
+  const before = q.stage;
+  const status = statusOf(cat, stage);
+  Object.assign(q, { stage, status, statusSince: at, updatedAt: at });
+  if (["enviada", "seguimiento", "negociacion"].includes(stage) && !q.sentAt) q.sentAt = at;
+  if (groupOfStage(stage) === "ganada" && !q.acceptedAt) q.acceptedAt = at;
+  if (stage === "oc_recibida" && !q.poReceivedAt) q.poReceivedAt = at;
+  q.history.push(ev({ status, stage, at, note: note || "" }));
+  if (groupOfStage(stage) === "ganada" && groupOfStage(before) !== "ganada" && q.items?.length) {
+    const created = servicesFromItems(q, {}, now);
+    if (created.length) syncClients(now);
+    return created.length;
+  }
+  return 0;
+}
+
+// --- Clientes y órdenes de compra (como src/commercial.ts) -------------------------------------------
+
+/** Liga con su ficha lo que tiene el nombre del cliente escrito; crea la ficha si no existe. */
+function syncClients(now) {
+  const byName = new Map(db.clients.map((c) => [norm(c.name), c]));
+  for (const x of [...db.quotes, ...db.samples, ...db.labSamples]) {
+    if (x.clientId || !String(x.client ?? "").trim()) continue;
+    let c = byName.get(norm(x.client));
+    if (!c) {
+      c = { ...CLIENT_DEFAULTS, id: newId(), name: x.client.trim(), source: "nombre ya capturado", createdAt: now, updatedAt: now };
+      logChanges({ id: c.id }, { name: c.name }, "ficha creada del nombre capturado", now, "client");
+      db.clients.push(c);
+      byName.set(norm(c.name), c);
+    }
+    x.clientId = c.id;
+  }
+}
+
+function resolveQuoteClient(fields, current) {
+  const f = { ...fields };
+  if (f.clientId) {
+    const c = db.clients.find((x) => x.id === f.clientId) ?? fail(422, "El cliente no existe");
+    f.client = c.name;
+  } else if (f.client !== undefined && current && norm(f.client) !== norm(current.client) && f.clientId === undefined) f.clientId = null;
+  if (f.contactId) {
+    const k = db.contacts.find((x) => x.id === f.contactId) ?? fail(422, "El contacto no existe");
+    const clientId = f.clientId !== undefined ? f.clientId : current?.clientId;
+    if (clientId && k.clientId !== clientId) fail(422, "El contacto es de otro cliente");
+  }
+  return f;
+}
+
+function syncQuotePo(quoteId, now) {
+  const q = db.quotes.find((x) => x.id === quoteId);
+  const list = db.purchaseOrders.filter((p) => p.quoteId === quoteId && p.status !== "cancelada").sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)));
+  if (!q || !list.length) return;
+  const set = { poNumber: [...new Set(list.map((p) => p.number.trim()).filter(Boolean))].join(", "), poReceivedAt: list.map((p) => p.receivedAt).filter(Boolean).sort()[0] ?? null };
+  logChanges(q, set, "órdenes de compra", now, "quote");
+  Object.assign(q, set);
+}
+
+function onPurchaseOrderReceived(quoteId, number, at, now) {
+  const q = db.quotes.find((x) => x.id === quoteId);
+  if (!q) return;
+  const note = `Orden de compra ${number || "sin número"} registrada`;
+  if (q.stage !== "oc_recibida" && groupOfStage(q.stage) !== "cerrada") changeStatus(q, "oc_recibida", note, [[at, now].sort()[0], q.statusSince ?? ""].sort()[1], now);
+  for (const s of db.samples.filter((x) => x.quoteId === quoteId)) {
+    if (s.poStatus === "" || s.poStatus === "pendiente") updateService(s, { poStatus: "recibida" }, "orden de compra", now);
+    if (s.stage === "pendiente_oc") {
+      try { moveService(s, "pendiente_material", note, now, now); } catch { /* regla en "bloquear": se queda */ }
+    }
+  }
 }
 
 /** Mismas reglas que el servidor para fechas de cambios: no futuras y en orden. */
@@ -497,7 +655,11 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
     if (headers["If-None-Match"] === `"demo-${version}"`) return { status: 304, headers: new Headers() };
     return ok(clone(db));
   }
-  if (kind === "imports" && method === "POST") return ok(importRows(body, now), 201);
+  if (kind === "imports" && method === "POST") {
+    const res = importRows(body, now);
+    syncClients(now);
+    return ok(res, 201);
+  }
   if (kind === "samples" && id === "bulk" && method === "POST") {
     let updated = 0;
     const blocked = [];
@@ -526,6 +688,7 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
       changeStage(s, stage, note, at);
       db.samples.push(s);
       linkFromText([s], now);
+      syncClients(now);
       changed();
       return ok(clone(s), 201);
     }
@@ -535,7 +698,11 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
       moveService(s, body.stage, body.note, body.at ?? now, now);
     } else if (sub === "events") editEvent(s, Number(subId), body, "stageSince");
     else if (sub === "changes") return ok(changeLog.filter((c) => c.entity === "sample" && c.entityId === s.id).reverse());
-    else if (method === "PATCH") updateService(s, body, "edición", now);
+    else if (method === "PATCH") {
+      const renamed = body.client !== undefined && body.client !== s.client;
+      updateService(s, body, "edición", now);
+      if (renamed) { s.clientId = null; syncClients(now); }
+    }
     else if (method === "DELETE") {
       db.samples = db.samples.filter((x) => x !== s);
       for (const a of db.activities) if (a.sampleId === id) a.sampleId = null;
@@ -550,12 +717,15 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
   }
   if (kind === "quotes") {
     if (method === "POST" && !id) {
-      const { status = "elaboracion", note = "", at = now, ...fields } = body;
+      const { status = "elaboracion", stage = cat.stageForStatus[status], note = "", at = now, ...rest } = body;
       checkAt(at);
-      const q = { id: newId(), number: "", client: "", salesRep: "", tests: "", items: [], notes: "", poReceivedAt: null, ...fields, createdAt: now, history: [] };
-      changeStatus(q, status, note, at);
+      const fields = resolveQuoteClient(rest);
+      const q = { id: newId(), ...QUOTE_DEFAULTS, ...fields, createdAt: now, history: [] };
+      if (stage === "solicitud" && !q.requestedAt) q.requestedAt = at;
+      changeStatus(q, stage, note, at, now);
       db.quotes.push(q);
       linkServicesByNumber(q, now);
+      syncClients(now);
       changed();
       return ok(clone(q), 201);
     }
@@ -564,16 +734,20 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
     if (sub === "changes") return ok(quoteChanges(q));
     if (sub === "status-changes") {
       checkAt(body.at ?? now, q.history.at(-1)?.at);
-      changeStatus(q, body.status, body.note, body.at ?? now);
+      const created = changeStatus(q, body.stage ?? cat.stageForStatus[body.status], body.note, body.at ?? now, now);
+      changed();
+      return { ...ok(clone(q), 201), meta: { servicesCreated: created } };
     } else if (sub === "events") editEvent(q, Number(subId), body, "statusSince");
     else if (method === "PATCH") {
-      logChanges(q, Object.fromEntries(Object.entries(body).filter(([k]) => k !== "items")), "edición", now, "quote");
-      if (body.items && JSON.stringify(body.items) !== JSON.stringify(q.items)) logChanges(q, { items: `${body.items.length} partidas` }, "edición", now, "quote");
-      Object.assign(q, body, { updatedAt: now });
+      const fields = resolveQuoteClient(body, q);
+      logChanges(q, Object.fromEntries(Object.entries(fields).filter(([k]) => k !== "items")), "edición", now, "quote");
+      if (fields.items && JSON.stringify(fields.items) !== JSON.stringify(q.items)) logChanges(q, { items: `${fields.items.length} partidas` }, "edición", now, "quote");
+      Object.assign(q, fields, { updatedAt: now });
       linkServicesByNumber(q, now);
+      syncClients(now);
     } else if (method === "DELETE") {
       db.quotes = db.quotes.filter((x) => x !== q);
-      for (const x of [...db.samples, ...db.activities, ...db.labSamples, ...db.reports, ...db.comments, ...db.documents]) if (x.quoteId === id) x.quoteId = null;
+      for (const x of [...db.samples, ...db.activities, ...db.labSamples, ...db.reports, ...db.comments, ...db.documents, ...db.purchaseOrders, ...db.billing]) if (x.quoteId === id) x.quoteId = null;
       changed();
       return noContent();
     }
@@ -625,13 +799,13 @@ function linkFromText(list, now) {
 /** Un servicio por partida que todavía no lo tiene (como el servidor). */
 function servicesFromItems(q, body, now) {
   const taken = new Set(db.samples.filter((s) => s.quoteId === q.id).map((s) => String(s.itemNo)));
-  const bought = Boolean(q.poReceivedAt) || q.status === "comprada";
+  const bought = Boolean(q.poReceivedAt) || q.stage === "oc_recibida";
   const created = [];
   (q.items ?? []).forEach((it, i) => {
     const no = i + 1;
     if (taken.has(String(no)) || (body?.items && !body.items.includes(no))) return;
     const s = {
-      ...SERVICE_DEFAULTS, id: newId(), quoteId: q.id, quote: q.number, client: q.client, salesRep: q.salesRep, itemNo: String(no),
+      ...SERVICE_DEFAULTS, id: newId(), quoteId: q.id, quote: q.number, client: q.client, clientId: q.clientId ?? null, salesRep: q.salesRep, itemNo: String(no),
       quantity: it.quantity, test: it.test, description: it.description ?? "", code: "", receipt: "", standard: "", consultant: "",
       adminByMe: true, testByMe: true, receivedAt: null, businessDays: null, dueOn: null, conditioningStart: null, conditioningEnd: null,
       poStatus: bought ? "recibida" : "pendiente", source: `Partida ${no} de la cotización ${q.number}`, createdAt: now, history: [],
@@ -676,7 +850,23 @@ function records(kind, id, method, body, now) {
     if (!exists("samples", [f.serviceId, ...(f.serviceIds ?? [])])) fail(422, "Algún servicio no existe");
     if (!exists("labSamples", [f.labSampleId, ...(f.sampleIds ?? [])])) fail(422, "Alguna muestra no existe");
     if (f.quoteId && !exists("quotes", [f.quoteId])) fail(422, "La cotización no existe");
+    if (f.clientId && !exists("clients", [f.clientId])) fail(422, "El cliente no existe");
+    if (f.purchaseOrderId && !exists("purchaseOrders", [f.purchaseOrderId])) fail(422, "La orden de compra no existe");
     if (kind === "comments" && !String(f.text ?? "").trim()) fail(422, "Escribe el comentario");
+    if (kind === "clients" && f.name !== undefined && !String(f.name).trim()) fail(422, "Falta la razón social");
+    if (kind === "billing" && method === "POST" && !f.kind) fail(422, "Indica si es factura o pago");
+  };
+  const assertName = (name, except) => {
+    const dup = db.clients.find((c) => c.id !== except && norm(c.name) === norm(name));
+    if (dup) fail(422, `Ya existe el cliente ${dup.name}`);
+  };
+  const inherit = (f) => {
+    const po = f.purchaseOrderId && db.purchaseOrders.find((p) => p.id === f.purchaseOrderId);
+    if (po && !f.quoteId) f.quoteId = po.quoteId;
+    if (po && !f.clientId && po.clientId) f.clientId = po.clientId;
+    const q = f.quoteId && db.quotes.find((x) => x.id === f.quoteId);
+    if (q && !f.clientId && q.clientId) f.clientId = q.clientId;
+    if (q && !f.currency && q.currency) f.currency = q.currency;
   };
   const halves = kind === "lab-samples" ? ["samples"] : ["reports"];
   const source = kind === "lab-samples" ? "muestras vinculadas" : "informes vinculados";
@@ -691,7 +881,10 @@ function records(kind, id, method, body, now) {
     checkRefs(body);
     if (kind === "lab-samples" && body.code && db.labSamples.some((m) => norm(m.code) === norm(body.code))) fail(422, `Ya existe la muestra ${body.code}`);
     const { revisionNote, ...fields } = body;
+    if (kind === "clients") assertName(fields.name);
+    if (kind === "purchase-orders" || kind === "billing") inherit(fields);
     const rec = { ...def.defaults, ...fields, id: newId(), createdAt: now, updatedAt: now };
+    if (kind === "clients" && !rec.source) rec.source = "alta";
     if (kind === "lab-samples") rec.serviceIds = fields.serviceIds ?? [], rec.source ||= "alta en el expediente";
     if (kind === "reports") {
       Object.assign(rec, { serviceIds: fields.serviceIds ?? [], sampleIds: fields.sampleIds ?? [], revisions: [] });
@@ -703,10 +896,18 @@ function records(kind, id, method, body, now) {
     list.push(rec);
     if (rec.serviceIds?.length) refreshCaches(rec.serviceIds, halves, source, now);
     if (kind === "evaluations") evalLink(rec);
+    if (kind === "purchase-orders" && rec.quoteId) {
+      syncQuotePo(rec.quoteId, now);
+      if (rec.status !== "cancelada") onPurchaseOrderReceived(rec.quoteId, rec.number, rec.receivedAt ?? now, now);
+    }
     changed();
     return ok(clone(rec), 201);
   }
-  const rec = list.find((x) => x.id === id) ?? fail(404, `${def.name} no encontrada`);
+  const rec = list.find((x) => x.id === id) ?? fail(404, `${def.name}: no se encontró`);
+  if (method === "DELETE" && kind === "clients") {
+    const used = [db.quotes, db.samples, db.contacts, db.purchaseOrders, db.billing, db.comments].some((l) => l.some((x) => x.clientId === id));
+    if (used) fail(422, "El cliente tiene cotizaciones, servicios, contactos u otros registros; no se puede quitar");
+  }
   if (method === "DELETE") {
     const snapshot = Object.fromEntries(Object.keys(def.defaults).map((k) => [k, rec[k]]).filter(([, v]) => v !== "" && v !== null));
     changeLog.push({ id: ++changeSeq, entity: def.entity, entityId: id, field: "eliminado", oldValue: JSON.stringify(snapshot), newValue: null, byRole: role, source: "baja", at: now });
@@ -717,6 +918,12 @@ function records(kind, id, method, body, now) {
       for (const x of [...db.evaluations, ...db.documents]) if (x.labSampleId === id) x.labSampleId = null;
     }
     if (kind === "reports") for (const d of db.documents) if (d.reportId === id) d.reportId = null;
+    if (kind === "contacts") for (const q of db.quotes) if (q.contactId === id) q.contactId = null;
+    if (kind === "clients") for (const x of [...db.documents, ...db.labSamples]) if (x.clientId === id) x.clientId = null;
+    if (kind === "purchase-orders") {
+      for (const b of db.billing) if (b.purchaseOrderId === id) b.purchaseOrderId = null;
+      if (rec.quoteId) syncQuotePo(rec.quoteId, now);
+    }
     if (rec.serviceIds?.length) refreshCaches(rec.serviceIds, halves, source, now);
     changed();
     return noContent();
@@ -725,12 +932,26 @@ function records(kind, id, method, body, now) {
   if (kind === "lab-samples" && body.code && norm(body.code) !== norm(rec.code) && db.labSamples.some((m) => norm(m.code) === norm(body.code))) fail(422, `Ya existe la muestra ${body.code}`);
   const { revisionNote, ...fields } = body;
   if (kind === "reports" && fields.status === "enviado" && rec.status !== "enviado" && !fields.sentAt && !rec.sentAt) fields.sentAt = now;
+  if (kind === "clients" && fields.name && norm(fields.name) !== norm(rec.name)) assertName(fields.name, id);
+  if (kind === "billing" && fields.purchaseOrderId && fields.quoteId === undefined) inherit(fields);
   const before = [...(rec.serviceIds ?? [])];
+  const prev = { ...rec };
   logChanges(rec, fields, "edición", now, def.entity);
   if (kind === "reports" && fields.status !== undefined && fields.status !== rec.status) rec.revisions.push({ id: ++evSeq, status: fields.status, note: revisionNote ?? "", byRole: role, at: now });
   Object.assign(rec, fields, kind === "comments" ? {} : { updatedAt: now });
   if (kind === "lab-samples" || kind === "reports") refreshCaches([...before, ...(rec.serviceIds ?? [])], halves, source, now);
   if (kind === "evaluations") evalLink(rec);
+  if (kind === "clients" && fields.name !== undefined && fields.name !== prev.name) {
+    for (const x of [...db.quotes, ...db.samples, ...db.labSamples]) {
+      if (x.clientId !== id || x.client === fields.name) continue;
+      logChanges(x, { client: fields.name }, "nombre del cliente", now, db.quotes.includes(x) ? "quote" : db.samples.includes(x) ? "sample" : "lab_sample");
+      x.client = fields.name;
+    }
+  }
+  if (kind === "purchase-orders") {
+    for (const qid of new Set([prev.quoteId, rec.quoteId].filter(Boolean))) syncQuotePo(qid, now);
+    if (rec.quoteId && rec.quoteId !== prev.quoteId && rec.status !== "cancelada") onPurchaseOrderReceived(rec.quoteId, rec.number, rec.receivedAt ?? now, now);
+  }
   changed();
   return ok(clone(rec));
 }

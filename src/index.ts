@@ -405,6 +405,7 @@ app.post("/quotes/:id/services", editorOnly, async (c) => {
   const quote = await db.getQuote(c.env.DB, idParam(c));
   if (!quote) return fail(c, 404, "not_found", "Cotización no encontrada");
   const ids = await records.servicesFromItems(c.env.DB, quote, body.items, body.stage, now(), { role: c.get("role"), source: "creado desde la cotización" });
+  if (ids.length) await commercial.syncClients(c.env.DB, now(), { role: c.get("role"), source: "creado desde la cotización" });
   return c.json({ data: { created: ids } }, 201);
 });
 

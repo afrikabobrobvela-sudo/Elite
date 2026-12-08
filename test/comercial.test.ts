@@ -148,7 +148,7 @@ describe("indicadores comerciales", () => {
   const ev = (stage: string, at: string) => ({ stage, at });
   const q = (id: string, history: Any[], extra: Any = {}) => ({
     id, number: id, client: "X", clientId: "c1", currency: "MXN", amount: 100, amountAccepted: null, items: [], consultant: "", salesRep: "",
-    stage: history.at(-1)!.stage, statusSince: history.at(-1)!.at, history, sentAt: null, acceptedAt: null, requestedAt: null, createdAt: history[0].at, ...extra,
+    stage: history.at(-1)!.stage, statusSince: history.at(-1)!.at, history, sentAt: null, acceptedAt: null, requestedAt: null, createdAt: history[0]!.at, ...extra,
   });
   const quotes = [
     q("A", [ev("elaboracion", "2026-01-05T10:00:00Z"), ev("enviada", "2026-01-07T10:00:00Z"), ev("aceptada", "2026-01-12T10:00:00Z")], { amountAccepted: 90 }),

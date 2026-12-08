@@ -509,3 +509,13 @@ form.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .dtable tr.click{cursor:pointer} .dtable tr.click:hover td{background:var(--sunk)}
 .sheet>*{flex-shrink:0}
 label.check>input{width:auto!important;flex:none}
+
+/* --- Fase 3: gestión comercial --- */
+.board.funnel{grid-template-columns:repeat(11,minmax(200px,1fr))}
+.board.funnel .col.drop-on{outline:2px dashed var(--accent);outline-offset:-2px}
+.board.funnel .card.dragging{opacity:.5}
+.g-sales{background:var(--accent)}
+.criteria{display:flex;flex-direction:column;gap:6px;font-size:.84rem;margin-top:8px}
+details.panel>summary{cursor:pointer;font-family:var(--f-display);font-weight:600}
+.items .qty input{width:7em}
+@media (max-width:700px){.board.funnel{grid-template-columns:1fr;min-width:0}}

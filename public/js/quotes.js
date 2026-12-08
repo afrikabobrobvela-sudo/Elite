@@ -1,5 +1,6 @@
 // Módulo administrativo: cotizaciones, de la elaboración a la compra, y sus muestras.
 import { businessDaysBetween } from "/business-days.js";
+import { stageInfo } from "./commercial-model.js";
 import { $, ago, esc, fmtTs, matchesQuery, openSheet, stageOf, state, turnLabel } from "./core.js";
 
 export const OPEN = ["elaboracion", "enviada", "seguimiento"];
@@ -14,16 +15,28 @@ export function lastFollowUp(q) {
   return times.sort().at(-1) ?? q.statusSince;
 }
 
-/** Días sin seguimiento si ya pasaron los del recordatorio (15); si no, null. */
+/**
+ * Días sin seguimiento si ya pasaron los del recordatorio (15) o si ya llegó la próxima fecha de
+ * seguimiento programada; si no, null.
+ */
 export function followUpDue(q, now = Date.now()) {
   if (!AWAITING.includes(q.status)) return null;
   const last = lastFollowUp(q);
+  if (q.nextFollowUpOn && q.nextFollowUpOn <= new Date(now).toISOString().slice(0, 10)) {
+    return last ? Math.max(0, Math.floor((now - Date.parse(last)) / 864e5)) : 0;
+  }
   if (!last) return null;
   const days = Math.floor((now - Date.parse(last)) / 864e5);
   return days >= state.catalog.followUpDays ? days : null;
 }
 
 export const quotesDue = () => state.quotes.filter((q) => followUpDue(q) !== null);
+
+/** Etapa comercial cuando dice más que la columna (ej. "En negociación" dentro de "En seguimiento"). */
+const stageName = (q) => {
+  const st = stageInfo(state.catalog, q.stage);
+  return st && st.name !== state.catalog.quoteStatuses.find((s) => s.key === q.status)?.name ? st.name : "";
+};
 
 /** Partidas de la cotización en una línea: "Flamabilidad Horizontal ×5, FTIR ×2". */
 const itemsText = (q) => (q.items ?? []).map((i) => `${i.test} ×${i.quantity}`).join(", ");
@@ -85,6 +98,7 @@ function card(q) {
       due !== null ? `<span class="chip warn">Seguimiento: ${due} d</span>` : samples.length ? `<span class="chip done">${samples.length} muestra${samples.length === 1 ? "" : "s"}</span>` : ""
     }</div>
     <div class="t">${esc(q.client || "Cliente sin registrar")}</div>
+    ${stageName(q) ? `<div class="c"><span class="tag t-${esc(stageInfo(state.catalog, q.stage)?.tone ?? "idle")}">${esc(stageName(q))}</span></div>` : ""}
     ${q.items?.length ? `<div class="c">${esc(itemsText(q))}</div>` : q.tests ? `<div class="c">${esc(q.tests)}</div>` : ""}
     ${q.status === "comprada" && q.poReceivedAt ? `<div class="c">Orden de compra: ${esc(fmtTs(q.poReceivedAt))}</div>` : ""}
     <div class="since">${OPEN.includes(q.status) ? "En este estado hace " + esc(ago(q.statusSince)) : q.status === "comprada" ? (span.to ? `Probetas al consultor en ${businessDaysBetween(new Date(span.from), new Date(span.to))} d háb.` : "Probetas aún no llegan al consultor") : esc(fmtTs(q.statusSince))}</div>

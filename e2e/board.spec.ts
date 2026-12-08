@@ -93,9 +93,10 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   await page.getByLabel("Cantidad de la partida 2").blur();
   await expect(page.getByText("2 partidas · 7 pruebas en total")).toBeVisible();
   await page.getByRole("tab", { name: "Resumen" }).click();
-  await page.getByLabel("Elegir estado", { exact: true }).selectOption("comprada");
+  // Al aceptarse la cotización, sus partidas pasan solas al Control maestro como servicios.
+  await page.getByLabel("Elegir etapa", { exact: true }).selectOption("aceptada");
   await page.getByRole("button", { name: "Mover" }).click();
-  await expect(page.getByRole("dialog").getByText("Estado comercial: Comprada")).toBeVisible();
+  await expect(page.getByRole("dialog").locator(".tag", { hasText: "Aceptada" }).first()).toBeVisible();
   await page.getByRole("tab", { name: /^Partidas y servicios/ }).click();
 
   // Una prueba que va para otro consultor, escrita a mano (no está en la lista).
@@ -136,23 +137,23 @@ test("cotización con fechas pasadas pide seguimiento a los 15 días", async ({ 
   await nav(page, "Cotizaciones");
   await page.getByRole("button", { name: "Nueva cotización" }).click();
   await page.getByLabel("Número de cotización", { exact: true }).fill(number);
-  await page.getByLabel("Emisión", { exact: true }).fill(local(30));
+  await page.getByLabel("Emisión (o solicitud)", { exact: true }).fill(local(30));
   await page.getByLabel("Envío al cliente", { exact: true }).fill(local(20));
   await page.getByRole("button", { name: "Agregar cotización" }).click();
   await expect(page.getByRole("heading", { name: number })).toBeVisible();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Estado comercial: Enviada al cliente")).toBeVisible();
+  await expect(dialog.locator(".tag", { hasText: "Cotización enviada" }).first()).toBeVisible();
   await expect(dialog.getByText(/sin seguimiento/)).toBeVisible();
   await expect(page.locator("#remind")).toContainText(number);
 
   // Registrar el seguimiento quita el recordatorio.
   await page.getByRole("button", { name: "Registrar seguimiento" }).click();
-  await expect(dialog.getByText("Estado comercial: En seguimiento")).toBeVisible();
+  await expect(dialog.locator(".tag", { hasText: "Pendiente de seguimiento" }).first()).toBeVisible();
   await expect(page.locator("#remind")).not.toContainText(number);
 
   // Corregir la fecha del envío desde el historial.
   await page.getByRole("tab", { name: "Historial" }).click();
-  await dialog.getByRole("button", { name: "Corregir fecha de Enviada al cliente" }).click();
+  await dialog.getByRole("button", { name: "Corregir fecha de Cotización enviada" }).click();
   await page.locator("#ev_at").fill(local(19));
   await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
   await expect(page.locator("#ev_at")).toHaveCount(0);
@@ -406,4 +407,34 @@ test("expediente: partidas a servicios, muestra compartida, informe, documento y
   await expect(page.getByRole("region", { name: "Evaluación" }).locator(".card", { hasText: number })).toHaveCount(1);
   await page.getByLabel("Agrupar tablero por").selectOption("");
   await page.locator("#q").fill("");
+});
+
+test("gestión comercial: cliente, embudo, órdenes de compra e indicadores", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const client = `Cliente Comercial ${info.project.name}`;
+  const number = `C-COM-${info.project.name}`;
+  await login(page, "clave-editor");
+  const res = await page.request.post("/api/v1/quotes", {
+    data: { number, client, stage: "pendiente_oc", currency: "MXN", amount: 1160, items: [{ test: "FTIR", quantity: 1 }] },
+  });
+  expect(res.ok()).toBe(true);
+  const quote = (await res.json()).data;
+  await page.request.post("/api/v1/purchase-orders", { data: { quoteId: quote.id, number: `OC-${info.project.name}`, amount: 1160 } });
+  await page.reload();
+  await expect(page.locator("#liveTxt")).toHaveText("En vivo");
+
+  // La ficha del cliente se creó sola con el nombre de la cotización.
+  await nav(page, "Clientes");
+  await expect(page.locator("#comClientes").getByText(client)).toBeVisible();
+
+  // La orden de compra movió la cotización a "Orden de compra recibida".
+  await nav(page, "Seguimiento comercial");
+  await expect(page.locator("#comPipeline").getByText(number).first()).toBeVisible();
+  await nav(page, "Órdenes de compra");
+  await expect(page.locator("#comOrdenes").getByText(`OC-${info.project.name}`).first()).toBeVisible();
+
+  await nav(page, "Indicadores comerciales");
+  await expect(page.locator("#comIndicadores").getByText("Ventas (importe aceptado)")).toBeVisible();
+  expect(errors).toEqual([]);
 });

@@ -400,6 +400,7 @@ export const CATALOG = {
   docStatuses: DOC_STATUSES,
   quoteStatuses: QUOTE_STATUSES,
   commercialStages: COMMERCIAL_STAGES,
+  stageForStatus: STAGE_FOR_STATUS,
   purchaseOrderStatuses: PURCHASE_ORDER_STATUSES,
   billingKinds: BILLING_KINDS,
   tests: TESTS,

@@ -93,8 +93,16 @@ export function commercialIndicators(cat, data, range, currency, now = new Date(
   };
   const byService = new Map();
   for (const { q } of sales) {
-    const priced = (q.items ?? []).filter((i) => i.unitPrice !== null && i.unitPrice !== undefined);
-    let rest = acceptedAmount(q);
+    const items = q.items ?? [];
+    const priced = items.filter((i) => i.unitPrice !== null && i.unitPrice !== undefined);
+    const listTotal = priced.reduce((t, i) => t + i.unitPrice * i.quantity, 0);
+    const amount = acceptedAmount(q);
+    if (priced.length && priced.length === items.length && listTotal > 0) {
+      // Todas las partidas tienen precio: el importe aceptado (con impuestos y descuentos) se reparte en proporción.
+      for (const i of priced) add(byService, i.test, (amount * i.unitPrice * i.quantity) / listTotal);
+      continue;
+    }
+    let rest = amount;
     for (const i of priced) {
       add(byService, i.test, i.unitPrice * i.quantity);
       rest -= i.unitPrice * i.quantity;

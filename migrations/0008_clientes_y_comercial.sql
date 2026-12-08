@@ -43,7 +43,7 @@ ALTER TABLE documents ADD COLUMN client_id TEXT;
 CREATE INDEX quotes_client ON quotes (client_id);
 CREATE INDEX samples_client ON samples (client_id);
 
--- Ficha del cliente. Se llena sola la primera vez con los nombres ya capturados (ver records.ts).
+-- Ficha del cliente. Se llena sola la primera vez con los nombres ya capturados (ver src/commercial.ts).
 CREATE TABLE clients (
   id               TEXT PRIMARY KEY,
   name             TEXT NOT NULL,                -- razón social
