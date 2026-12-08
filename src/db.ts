@@ -33,6 +33,35 @@ export interface Sample {
   dueOn: string | null;
   conditioningStart: string | null;
   conditioningEnd: string | null;
+  // Control maestro de servicios
+  itemNo: string;
+  quantity: number | null;
+  description: string;
+  standardVersion: string;
+  clientSpec: string;
+  acceptance: string;
+  partNumber: string;
+  material: string;
+  pieces: string;
+  specimenSize: string;
+  machining: string;
+  workOrder: string;
+  equipment: string;
+  testStart: string | null;
+  testEnd: string | null;
+  reportNo: string;
+  reportStatus: string;
+  reportSentAt: string | null;
+  finishedAt: string | null;
+  materialStatus: string;
+  receiptStatus: string;
+  receiptApprovedAt: string | null;
+  poStatus: string;
+  paymentStatus: string;
+  notes: string;
+  nextAction: string;
+  needsReview: boolean;
+  source: string;
   stage: StageKey;
   stageSince: string | null;
   deliveredAt: string | null;
@@ -87,7 +116,35 @@ const SAMPLE_COLUMNS: Record<keyof SampleFields, string> = {
   dueOn: "due_on",
   conditioningStart: "conditioning_start",
   conditioningEnd: "conditioning_end",
+  itemNo: "item_no",
+  quantity: "quantity",
+  description: "description",
+  standardVersion: "standard_version",
+  clientSpec: "client_spec",
+  acceptance: "acceptance",
+  partNumber: "part_number",
+  material: "material",
+  pieces: "pieces",
+  specimenSize: "specimen_size",
+  machining: "machining",
+  workOrder: "work_order",
+  equipment: "equipment",
+  testStart: "test_start",
+  testEnd: "test_end",
+  reportNo: "report_no",
+  reportStatus: "report_status",
+  reportSentAt: "report_sent_at",
+  finishedAt: "finished_at",
+  materialStatus: "material_status",
+  receiptStatus: "receipt_status",
+  receiptApprovedAt: "receipt_approved_at",
+  poStatus: "po_status",
+  paymentStatus: "payment_status",
+  notes: "notes",
+  nextAction: "next_action",
+  needsReview: "needs_review",
 };
+export const SAMPLE_FIELD_KEYS = Object.keys(SAMPLE_COLUMNS) as (keyof SampleFields)[];
 
 const QUOTE_COLUMNS: Record<keyof QuoteFields, string> = {
   number: "number",
@@ -130,6 +187,8 @@ const bumpVersion = (db: D1Database) =>
 
 const changed = (r: D1Result | undefined) => (r?.meta.changes ?? 0) > 0;
 
+const str = (v: unknown) => (v as string | null | undefined) ?? "";
+
 function toSample(r: Row, history: StageEvent[]): Sample {
   return {
     id: r.id as string,
@@ -149,6 +208,34 @@ function toSample(r: Row, history: StageEvent[]): Sample {
     dueOn: (r.due_on as string | null) ?? null,
     conditioningStart: (r.conditioning_start as string | null) ?? null,
     conditioningEnd: (r.conditioning_end as string | null) ?? null,
+    itemNo: str(r.item_no),
+    quantity: (r.quantity as number | null) ?? null,
+    description: str(r.description),
+    standardVersion: str(r.standard_version),
+    clientSpec: str(r.client_spec),
+    acceptance: str(r.acceptance),
+    partNumber: str(r.part_number),
+    material: str(r.material),
+    pieces: str(r.pieces),
+    specimenSize: str(r.specimen_size),
+    machining: str(r.machining),
+    workOrder: str(r.work_order),
+    equipment: str(r.equipment),
+    testStart: (r.test_start as string | null) ?? null,
+    testEnd: (r.test_end as string | null) ?? null,
+    reportNo: str(r.report_no),
+    reportStatus: str(r.report_status),
+    reportSentAt: (r.report_sent_at as string | null) ?? null,
+    finishedAt: (r.finished_at as string | null) ?? null,
+    materialStatus: str(r.material_status),
+    receiptStatus: str(r.receipt_status),
+    receiptApprovedAt: (r.receipt_approved_at as string | null) ?? null,
+    poStatus: str(r.po_status),
+    paymentStatus: str(r.payment_status),
+    notes: str(r.notes),
+    nextAction: str(r.next_action),
+    needsReview: r.needs_review === 1,
+    source: str(r.source),
     stage: r.stage as StageKey,
     stageSince: (r.stage_since as string | null) ?? null,
     deliveredAt: (r.delivered_at as string | null) ?? null,
@@ -274,15 +361,211 @@ export async function createSample(
   return id;
 }
 
-export async function updateSample(db: D1Database, id: string, fields: SampleFields, now: string): Promise<boolean> {
+/** Quién y desde dónde se hace un cambio, para el historial de modificaciones. */
+export interface ChangeOrigin {
+  role: string;
+  source: string;
+}
+
+export interface Change {
+  id: number;
+  entity: string;
+  entityId: string;
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  byRole: string;
+  source: string;
+  at: string;
+}
+
+const asText = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+
+/** Campos que cambian de verdad (valor nuevo distinto del actual). */
+export function diffSample(current: Sample, fields: SampleFields): { field: string; old: string | null; new: string | null }[] {
+  return (Object.entries(fields) as [keyof SampleFields, unknown][])
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => ({ field: k, old: asText(current[k as keyof Sample]), new: asText(v) }))
+    .filter((d) => d.old !== d.new);
+}
+
+function logStatements(db: D1Database, entityId: string, diffs: ReturnType<typeof diffSample>, origin: ChangeOrigin, now: string) {
+  return diffs.map((d) =>
+    db
+      .prepare(
+        "INSERT INTO change_log (entity, entity_id, field, old_value, new_value, by_role, source, at) VALUES ('sample', ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(entityId, d.field, d.old, d.new, origin.role, origin.source, now),
+  );
+}
+
+/**
+ * Guarda los campos y anota en el historial de modificaciones cada valor que cambió.
+ * Con `current` (la muestra antes del cambio) se registran las diferencias.
+ */
+export async function updateSample(
+  db: D1Database,
+  id: string,
+  fields: SampleFields,
+  now: string,
+  current?: Sample,
+  origin: ChangeOrigin = { role: "editor", source: "edición" },
+): Promise<boolean> {
   const { cols, values } = assignments(fields, SAMPLE_COLUMNS);
+  const log = current ? logStatements(db, id, diffSample(current, fields), origin, now) : [];
   const [result] = await db.batch([
     db
       .prepare(`UPDATE samples SET ${[...cols, "updated_at"].map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
       .bind(...values, now, id),
+    ...log,
     bumpVersion(db),
   ]);
   return changed(result);
+}
+
+export async function listChanges(db: D1Database, entityId: string, limit = 200): Promise<Change[]> {
+  const rows = await db
+    .prepare("SELECT * FROM change_log WHERE entity = 'sample' AND entity_id = ? ORDER BY id DESC LIMIT ?")
+    .bind(entityId, limit)
+    .all<Row>();
+  return rows.results.map((r) => ({
+    id: r.id as number,
+    entity: r.entity as string,
+    entityId: r.entity_id as string,
+    field: r.field as string,
+    oldValue: (r.old_value as string | null) ?? null,
+    newValue: (r.new_value as string | null) ?? null,
+    byRole: r.by_role as string,
+    source: r.source as string,
+    at: r.at as string,
+  }));
+}
+
+// --- Importación de Excel ------------------------------------------------------------
+
+/** Texto normalizado para comparar: sin acentos, mayúsculas, espacios ni signos. */
+export const norm = (s: string | null | undefined) =>
+  (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+
+/** Llave de un servicio: cotización + partida + ID de muestra (o la descripción si no hay ID). */
+export function serviceKey(quote: string, itemNo: string, code: string, description: string): string {
+  return [norm(quote), norm(itemNo), norm(code) || norm(description).slice(0, 60)].join("|");
+}
+
+export interface ImportRow {
+  row: number;
+  quoteNumber: string;
+  client: string;
+  stage?: StageKey;
+  fields: SampleFields;
+}
+
+export interface ImportResult {
+  id: string;
+  created: number;
+  updated: number;
+  skipped: number;
+  review: number;
+  rows: { row: number; action: "creado" | "actualizado" | "sin cambios" | "duplicado"; sampleId: string }[];
+}
+
+const isEmpty = (v: unknown) => v === null || v === undefined || v === "" || v === false;
+
+/**
+ * Importa renglones ya interpretados por la página. Nunca borra ni sobrescribe: un servicio que ya
+ * existe (misma llave) se omite, o con `updateExisting` solo se le llenan los campos vacíos.
+ * La cotización se vincula si ya existe en la plataforma; si no, queda solo su número (no se inventa).
+ */
+export async function importServices(
+  db: D1Database,
+  input: { fileName: string; sheet: string; updateExisting: boolean; rows: ImportRow[] },
+  role: string,
+  now: string,
+): Promise<ImportResult> {
+  const importId = crypto.randomUUID();
+  const [existingRes, quotesRes] = await db.batch([
+    db.prepare("SELECT * FROM samples"),
+    db.prepare("SELECT id, number FROM quotes"),
+  ]);
+  const byKey = new Map<string, Sample>();
+  for (const r of existingRes!.results as Row[]) {
+    const s = toSample(r, []);
+    byKey.set((r.source_key as string) || serviceKey(s.quote, s.itemNo, s.code, s.description), s);
+  }
+  const quoteIds = new Map((quotesRes!.results as Row[]).map((q) => [norm(q.number as string), q.id as string]));
+  const result: ImportResult = { id: importId, created: 0, updated: 0, skipped: 0, review: 0, rows: [] };
+  const stmts: D1PreparedStatement[] = [];
+  const source = `importación: ${input.fileName} · ${input.sheet}`;
+
+  for (const r of input.rows) {
+    const key = serviceKey(r.quoteNumber, r.fields.itemNo ?? "", r.fields.code ?? "", r.fields.description ?? "");
+    const fields: SampleFields = {
+      ...r.fields,
+      quote: r.quoteNumber,
+      client: r.client,
+      quoteId: quoteIds.get(norm(r.quoteNumber)) ?? null,
+    };
+    if (fields.needsReview) result.review++;
+    const found = byKey.get(key);
+    if (found) {
+      if (!input.updateExisting) {
+        result.skipped++;
+        result.rows.push({ row: r.row, action: "duplicado", sampleId: found.id });
+        continue;
+      }
+      const fill = Object.fromEntries(
+        Object.entries(fields).filter(([k, v]) => !isEmpty(v) && isEmpty(found[k as keyof Sample])),
+      ) as SampleFields;
+      const diffs = diffSample(found, fill);
+      if (!diffs.length) {
+        result.skipped++;
+        result.rows.push({ row: r.row, action: "sin cambios", sampleId: found.id });
+        continue;
+      }
+      const { cols, values } = assignments(fill, SAMPLE_COLUMNS);
+      stmts.push(
+        db.prepare(`UPDATE samples SET ${[...cols, "updated_at"].map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).bind(...values, now, found.id),
+        ...logStatements(db, found.id, diffs, { role, source }, now),
+      );
+      Object.assign(found, fill);
+      result.updated++;
+      result.rows.push({ row: r.row, action: "actualizado", sampleId: found.id });
+      continue;
+    }
+    const id = crypto.randomUUID();
+    const stage = r.stage ?? (fields.adminByMe === false ? "recibido" : "recibo_muestra");
+    const { cols, values } = assignments(fields, SAMPLE_COLUMNS);
+    const extra = {
+      id,
+      stage,
+      stage_since: now,
+      delivered_at: stage === "entregado" ? now : null,
+      source: `${input.fileName} · ${input.sheet} · fila ${r.row}`,
+      source_key: key,
+      created_at: now,
+      updated_at: now,
+    };
+    const allCols = [...cols, ...Object.keys(extra)];
+    stmts.push(
+      db.prepare(`INSERT INTO samples (${allCols.join(", ")}) VALUES (${allCols.map(() => "?").join(", ")})`).bind(...values, ...Object.values(extra)),
+      db
+        .prepare("INSERT INTO stage_events (sample_id, stage, at, note, recorded_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(id, stage, now, `Importado de ${input.fileName} (fila ${r.row})`, now),
+    );
+    byKey.set(key, { ...(fields as unknown as Sample), id });
+    result.created++;
+    result.rows.push({ row: r.row, action: "creado", sampleId: id });
+  }
+
+  stmts.push(
+    db
+      .prepare("INSERT INTO imports (id, file_name, sheet, created, updated, skipped, review, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(importId, input.fileName, input.sheet, result.created, result.updated, result.skipped, result.review, now),
+    bumpVersion(db),
+  );
+  // D1 limita el tamaño de cada lote; se manda en partes.
+  for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
+  return result;
 }
 
 /**
