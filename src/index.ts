@@ -6,6 +6,7 @@ import * as db from "./db";
 import * as schemas from "./schemas";
 import * as catalog from "./catalog";
 import * as records from "./records";
+import * as commercial from "./commercial";
 
 export interface Env {
   DB: D1Database;
@@ -148,6 +149,7 @@ const ACTIVITY_WINDOW_DAYS = 400;
 app.get("/board", async (c) => {
   // La primera vez después de actualizar, vincula las muestras e informes que ya estaban escritos como texto.
   await records.ensureBackfill(c.env.DB, now()).catch((e) => console.error("vinculación inicial", e));
+  await commercial.ensureClientBackfill(c.env.DB, now()).catch((e) => console.error("fichas de clientes", e));
   const nm = await notModified(c);
   if (nm instanceof Response) return nm;
   const since = new Date(Date.now() - ACTIVITY_WINDOW_DAYS * 864e5).toISOString();
@@ -218,6 +220,7 @@ app.post("/samples", editorOnly, async (c) => {
   if (bad) return fail(c, 422, "validation_error", bad);
   const id = await db.createSample(c.env.DB, fields, stage, note ?? "", at ?? t, t);
   if (fields.code || fields.reportNo) await records.linkFromText(c.env.DB, [id], t, { role: c.get("role"), source: "alta" });
+  if (fields.client) await commercial.syncClients(c.env.DB, t, { role: c.get("role"), source: "alta" });
   c.header("Location", `/api/v1/samples/${id}`);
   return c.json({ data: await db.getSample(c.env.DB, id) }, 201);
 });
@@ -235,6 +238,11 @@ app.patch("/samples/:id", editorOnly, async (c) => {
   const t = now();
   await records.updateService(c.env.DB, current, body, t, { role: c.get("role"), source: "edición" });
   await syncConditioningEvents(c.env.DB, current, body.conditioningStart ?? null, body.conditioningEnd ?? null, t);
+  if (body.client !== undefined && body.client !== current.client) {
+    // Otro nombre de cliente: se suelta la ficha y se liga a la que corresponde a ese nombre.
+    await c.env.DB.prepare("UPDATE samples SET client_id = NULL WHERE id = ?").bind(current.id).run();
+    await commercial.syncClients(c.env.DB, t, { role: c.get("role"), source: "edición" });
+  }
   return c.json({ data: await db.getSample(c.env.DB, current.id) });
 });
 
@@ -287,6 +295,10 @@ app.post("/samples/bulk", editorOnly, async (c) => {
     }
     updated++;
   }
+  if (body.fields.client !== undefined) {
+    for (const id of new Set(body.ids)) await c.env.DB.prepare("UPDATE samples SET client_id = NULL WHERE id = ?").bind(id).run();
+    await commercial.syncClients(c.env.DB, t, origin);
+  }
   return c.json({ data: { updated, blocked } });
 });
 
@@ -297,6 +309,7 @@ app.post("/imports", editorOnly, async (c) => {
   const result = await db.importServices(c.env.DB, body, c.get("role"), t);
   const touched = result.rows.filter((r) => r.action === "creado" || r.action === "actualizado").map((r) => r.sampleId);
   if (touched.length) await records.linkFromText(c.env.DB, touched, t, { role: c.get("role"), source: `importación: ${body.fileName}` });
+  if (touched.length) await commercial.syncClients(c.env.DB, t, { role: c.get("role"), source: `importación: ${body.fileName}` });
   return c.json({ data: result }, 201);
 });
 
@@ -350,14 +363,19 @@ app.get("/quotes/:id", async (c) => {
 app.post("/quotes", editorOnly, async (c) => {
   const body = await parseBody(c, schemas.createQuote);
   if (body instanceof Response) return body;
-  const { status, note, at, ...fields } = body;
+  const { status, stage, note, at, ...rest } = body;
   const t = now();
   const bad = at && badEventDate(at);
   if (bad) return fail(c, 422, "validation_error", bad);
-  const id = await db.createQuote(c.env.DB, fields, status, note ?? "", at ?? t, t);
-  await records.linkServicesByNumber(c.env.DB, (await db.getQuote(c.env.DB, id))!, t, { role: c.get("role"), source: "alta" });
-  c.header("Location", `/api/v1/quotes/${id}`);
-  return c.json({ data: await db.getQuote(c.env.DB, id) }, 201);
+  const origin = { role: c.get("role"), source: "alta" };
+  return recordCall(c, "clients", async () => {
+    const fields = await commercial.resolveQuoteClient(c.env.DB, rest);
+    const id = await db.createQuote(c.env.DB, fields, stage ?? catalog.STAGE_FOR_STATUS[status ?? "elaboracion"], note ?? "", at ?? t, t);
+    await records.linkServicesByNumber(c.env.DB, (await db.getQuote(c.env.DB, id))!, t, origin);
+    await commercial.syncClients(c.env.DB, t, origin);
+    c.header("Location", `/api/v1/quotes/${id}`);
+    return c.json({ data: await db.getQuote(c.env.DB, id) }, 201);
+  });
 });
 
 app.patch("/quotes/:id", editorOnly, async (c) => {
@@ -367,10 +385,17 @@ app.patch("/quotes/:id", editorOnly, async (c) => {
   if (!current) return fail(c, 404, "not_found", "Cotización no encontrada");
   const t = now();
   const origin = { role: c.get("role"), source: "edición" };
-  await db.updateQuote(c.env.DB, current.id, body, t, current, origin);
-  const updated = (await db.getQuote(c.env.DB, current.id))!;
-  if (body.number !== undefined && body.number !== current.number) await records.linkServicesByNumber(c.env.DB, updated, t, origin);
-  return c.json({ data: updated });
+  return recordCall(c, "clients", async () => {
+    const fields = await commercial.resolveQuoteClient(c.env.DB, body, current);
+    await db.updateQuote(c.env.DB, current.id, fields, t, current, origin);
+    let updated = (await db.getQuote(c.env.DB, current.id))!;
+    if (body.number !== undefined && body.number !== current.number) await records.linkServicesByNumber(c.env.DB, updated, t, origin);
+    if (fields.client !== undefined || fields.clientId !== undefined) {
+      await commercial.syncClients(c.env.DB, t, origin);
+      updated = (await db.getQuote(c.env.DB, current.id))!;
+    }
+    return c.json({ data: updated });
+  });
 });
 
 /** Crea los servicios de las partidas de la cotización que todavía no tienen uno. */
@@ -380,6 +405,7 @@ app.post("/quotes/:id/services", editorOnly, async (c) => {
   const quote = await db.getQuote(c.env.DB, idParam(c));
   if (!quote) return fail(c, 404, "not_found", "Cotización no encontrada");
   const ids = await records.servicesFromItems(c.env.DB, quote, body.items, body.stage, now(), { role: c.get("role"), source: "creado desde la cotización" });
+  if (ids.length) await commercial.syncClients(c.env.DB, now(), { role: c.get("role"), source: "creado desde la cotización" });
   return c.json({ data: { created: ids } }, 201);
 });
 
@@ -394,6 +420,7 @@ app.delete("/quotes/:id", editorOnly, async (c) => {
   return c.body(null, 204);
 });
 
+/** Cambio de etapa comercial. Al aceptarse, crea los servicios de las partidas que no los tienen. */
 app.post("/quotes/:id/status-changes", editorOnly, async (c) => {
   const body = await parseBody(c, schemas.quoteStatusChange);
   if (body instanceof Response) return body;
@@ -403,8 +430,9 @@ app.post("/quotes/:id/status-changes", editorOnly, async (c) => {
   const at = body.at ?? t;
   const bad = badEventDate(at, lastAt(current.history));
   if (bad) return fail(c, 422, "validation_error", bad);
-  await db.changeQuoteStatus(c.env.DB, current.id, body.status, body.note ?? "", at, t);
-  return c.json({ data: await db.getQuote(c.env.DB, current.id) }, 201);
+  const stage = body.stage ?? catalog.STAGE_FOR_STATUS[body.status!];
+  const created = await commercial.moveQuote(c.env.DB, current, stage, body.note ?? "", at, t, { role: c.get("role"), source: "etapa comercial" });
+  return c.json({ data: await db.getQuote(c.env.DB, current.id), meta: { servicesCreated: created.length } }, 201);
 });
 
 app.patch("/quotes/:id/events/:eventId", editorOnly, async (c) => {
@@ -423,6 +451,7 @@ app.patch("/quotes/:id/events/:eventId", editorOnly, async (c) => {
 
 const NAMES: Record<schemas.RecordKind, string> = {
   "lab-samples": "Muestra", specimens: "Lote de probetas", evaluations: "Evaluación", reports: "Informe", comments: "Comentario",
+  clients: "Cliente", contacts: "Contacto", "purchase-orders": "Orden de compra", billing: "Factura o pago",
 };
 
 /** Traduce los errores del módulo de registros a respuestas de la API. */
@@ -430,7 +459,7 @@ async function recordCall(c: Context<App>, kind: schemas.RecordKind, fn: () => P
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof records.NotFound) return fail(c, 404, "not_found", `${NAMES[kind]} no encontrada`);
+    if (e instanceof records.NotFound) return fail(c, 404, "not_found", `${NAMES[kind]}: no se encontró`);
     if (e instanceof records.Invalid) return fail(c, 422, "validation_error", e.message);
     throw e;
   }

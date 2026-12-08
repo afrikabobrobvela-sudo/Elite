@@ -16,6 +16,11 @@ export const state = {
   comments: [],
   documents: [],
   settings: { rules: {}, weights: {} },
+  // Fase 3: gestión comercial
+  clients: [],
+  contacts: [],
+  purchaseOrders: [],
+  billing: [],
   etag: null,
   query: "",
   view: "muestras",

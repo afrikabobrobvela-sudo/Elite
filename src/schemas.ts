@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   ACTIVITY_TYPE_KEYS, COMMENT_KINDS, DISPOSITIONS, DOCUMENT_CATEGORIES, EVALUATION_STATUSES, MACHINING_KEYS, MATERIAL_KEYS,
-  PAYMENT_KEYS, PO_KEYS, PREP_STATUSES, QUOTE_STATUS_KEYS, RECEIPT_KEYS, REPORT_KEYS, REPORT_KINDS, RULE_MODES, RULES,
+  PAYMENT_KEYS, PO_KEYS, PREP_STATUSES, QUOTE_STATUS_KEYS, COMMERCIAL_STAGE_KEYS, PURCHASE_ORDER_STATUSES, BILLING_KINDS, RECEIPT_KEYS, REPORT_KEYS, REPORT_KINDS, RULE_MODES, RULES,
   SPECIMEN_STATUSES, STAGE_KEYS,
 } from "./catalog";
 
@@ -124,6 +124,8 @@ export const eventEdit = z
 export const quoteItem = z.object({
   test: testName.min(1, "Falta la prueba de la partida"),
   quantity: z.number().int().min(1).max(9999),
+  /** Precio unitario (opcional): permite ver ventas por tipo de servicio. */
+  unitPrice: z.number().min(0).max(1e12).nullable().optional(),
 });
 
 /** Campos editables de una cotización. */
@@ -144,10 +146,24 @@ export const quoteFields = z.object({
   poNumber: text(60).optional(),
   acceptedAt: isoDateTime.nullable().optional(),
   nextAction: text(300).optional(),
+  // Seguimiento comercial (Fase 3)
+  clientId: z.string().max(64).nullable().optional(),
+  contactId: z.string().max(64).nullable().optional(),
+  contactEmail: z.union([z.email({ message: "Correo inválido" }).max(200), z.literal("")]).optional(),
+  requestedAt: isoDateTime.nullable().optional(),
+  sentAt: isoDateTime.nullable().optional(),
+  validUntil: isoDay.nullable().optional(),
+  subtotal: z.number().min(0).max(1e12).nullable().optional(),
+  discount: z.number().min(0).max(1e12).nullable().optional(),
+  probability: z.number().int().min(0).max(100).nullable().optional(),
+  nextFollowUpOn: isoDay.nullable().optional(),
+  clientResponse: text(1000).optional(),
+  rejectReason: text(500).optional(),
 });
 
 export const createQuote = quoteFields.extend({
-  status: z.enum(QUOTE_STATUS_KEYS).default("elaboracion"),
+  status: z.enum(QUOTE_STATUS_KEYS).optional(),
+  stage: z.enum(COMMERCIAL_STAGE_KEYS).optional(),
   note: text(500).optional(),
   at: isoDateTime.optional(),
 });
@@ -156,11 +172,13 @@ export const updateQuote = quoteFields.refine((v) => Object.keys(v).length > 0, 
   message: "No hay campos para actualizar",
 });
 
+/** Cambio de etapa comercial. `status` (los 5 estados de antes) sigue aceptándose y toma su etapa. */
 export const quoteStatusChange = z.object({
-  status: z.enum(QUOTE_STATUS_KEYS),
+  status: z.enum(QUOTE_STATUS_KEYS).optional(),
+  stage: z.enum(COMMERCIAL_STAGE_KEYS).optional(),
   note: text(500).optional(),
   at: isoDateTime.optional(),
-});
+}).refine((v) => v.status || v.stage, { message: "Indica la etapa" });
 
 /** Bloque de tiempo. Sin endedAt queda "en curso" (y detiene el que estuviera corriendo). */
 export const activityFields = z.object({
@@ -249,10 +267,61 @@ export const reportFields = z.object({
 
 export const commentFields = z.object({
   quoteId: id.nullable().optional(),
+  clientId: id.nullable().optional(),
   serviceId: id.nullable().optional(),
   kind: z.enum(keysOf(COMMENT_KINDS)).optional(),
   text: text(4000).min(1, "Escribe el comentario").optional(),
   at: isoDateTime.optional(),
+});
+
+// --- Clientes, órdenes de compra y facturación (Fase 3) -------------------------------------------
+
+const email = z.union([z.email({ message: "Correo inválido" }).max(200), z.literal("")]);
+const money = z.number().min(0).max(1e12).nullable();
+
+export const clientFields = z.object({
+  name: text(200).min(1, "Falta la razón social").optional(),
+  tradeName: text(200).optional(),
+  taxId: text(20).optional(),
+  phone: text(60).optional(),
+  email: email.optional(),
+  address: text(500).optional(),
+  industry: text(100).optional(),
+  nextActivity: text(300).optional(),
+  nextActivityOn: isoDay.nullable().optional(),
+  notes: text(4000).optional(),
+});
+
+export const contactFields = z.object({
+  clientId: id.optional(),
+  name: text(200).min(1, "Falta el nombre").optional(),
+  role: text(100).optional(),
+  email: email.optional(),
+  phone: text(60).optional(),
+  notes: text(1000).optional(),
+});
+
+export const purchaseOrderFields = z.object({
+  number: text(60).optional(),
+  quoteId: id.nullable().optional(),
+  clientId: id.nullable().optional(),
+  receivedAt: isoDateTime.nullable().optional(),
+  amount: money.optional(),
+  currency: text(10).optional(),
+  status: z.enum(keysOf(PURCHASE_ORDER_STATUSES)).optional(),
+  notes: text(2000).optional(),
+});
+
+export const billingFields = z.object({
+  kind: z.enum(keysOf(BILLING_KINDS)).optional(),
+  quoteId: id.nullable().optional(),
+  purchaseOrderId: id.nullable().optional(),
+  clientId: id.nullable().optional(),
+  number: text(60).optional(),
+  amount: money.optional(),
+  currency: text(10).optional(),
+  at: isoDateTime.nullable().optional(),
+  notes: text(1000).optional(),
 });
 
 const nonEmpty = <T extends z.ZodObject>(schema: T) =>
@@ -265,12 +334,17 @@ export const records = {
   evaluations: { create: evaluationFields.extend({ serviceId: id }), update: nonEmpty(evaluationFields) },
   reports: { create: reportFields, update: nonEmpty(reportFields) },
   comments: { create: commentFields.extend({ text: text(4000).min(1, "Escribe el comentario") }), update: nonEmpty(commentFields) },
+  clients: { create: clientFields.extend({ name: text(200).min(1, "Falta la razón social") }), update: nonEmpty(clientFields) },
+  contacts: { create: contactFields.extend({ clientId: id, name: text(200).min(1, "Falta el nombre") }), update: nonEmpty(contactFields) },
+  "purchase-orders": { create: purchaseOrderFields, update: nonEmpty(purchaseOrderFields) },
+  billing: { create: billingFields.extend({ kind: z.enum(keysOf(BILLING_KINDS)) }), update: nonEmpty(billingFields) },
 } as const;
 export type RecordKind = keyof typeof records;
 
 /** Dónde se adjunta un documento. */
 export const documentTarget = z.object({
   quoteId: id.nullable().optional(),
+  clientId: id.nullable().optional(),
   serviceId: id.nullable().optional(),
   labSampleId: id.nullable().optional(),
   reportId: id.nullable().optional(),

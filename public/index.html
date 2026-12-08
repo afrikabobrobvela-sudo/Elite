@@ -63,10 +63,10 @@
         <button class="nav-i soon" aria-disabled="true" title="Mis actividades: llega en la fase 4"><svg aria-hidden="true"><use href="#i-check"/></svg><span>Mis actividades</span><small>Fase 4</small></button>
         <button class="nav-i soon" aria-disabled="true" title="Notificaciones: llega en la fase 4"><svg aria-hidden="true"><use href="#i-bell"/></svg><span>Notificaciones</span><small>Fase 4</small></button>
         <p class="nav-h">Gestión comercial</p>
-        <button class="nav-i soon" aria-disabled="true" title="Clientes: llega en la fase 3"><svg aria-hidden="true"><use href="#i-users"/></svg><span>Clientes</span><small>Fase 3</small></button>
+        <button class="nav-i" data-nav="clientes" title="Clientes"><svg aria-hidden="true"><use href="#i-users"/></svg><span>Clientes</span></button>
         <button class="nav-i" data-nav="cotizaciones" title="Cotizaciones"><svg aria-hidden="true"><use href="#i-doc"/></svg><span>Cotizaciones</span></button>
-        <button class="nav-i soon" aria-disabled="true" title="Seguimiento comercial: llega en la fase 3"><svg aria-hidden="true"><use href="#i-phone"/></svg><span>Seguimiento comercial</span><small>Fase 3</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Órdenes de compra: llega en la fase 3"><svg aria-hidden="true"><use href="#i-cart"/></svg><span>Órdenes de compra</span><small>Fase 3</small></button>
+        <button class="nav-i" data-nav="comercial" title="Seguimiento comercial"><svg aria-hidden="true"><use href="#i-phone"/></svg><span>Seguimiento comercial</span></button>
+        <button class="nav-i" data-nav="ordenes" title="Órdenes de compra"><svg aria-hidden="true"><use href="#i-cart"/></svg><span>Órdenes de compra</span></button>
         <p class="nav-h">Gestión de laboratorio</p>
         <button class="nav-i" data-nav="servicios" title="Control maestro de servicios"><svg aria-hidden="true"><use href="#i-table"/></svg><span>Control maestro de servicios</span></button>
         <button class="nav-i" data-nav="recibos" title="Muestras y recibos"><svg aria-hidden="true"><use href="#i-flask"/></svg><span>Muestras y recibos</span></button>
@@ -77,12 +77,12 @@
         <p class="nav-h">Productividad y análisis</p>
         <button class="nav-i" data-nav="productividad" data-anchor="timeline" title="Registro de tiempos"><svg aria-hidden="true"><use href="#i-clock"/></svg><span>Registro de tiempos</span></button>
         <button class="nav-i" data-nav="productividad" title="Mi productividad"><svg aria-hidden="true"><use href="#i-chart"/></svg><span>Mi productividad</span></button>
-        <button class="nav-i soon" aria-disabled="true" title="Indicadores comerciales: llega en la fase 3"><svg aria-hidden="true"><use href="#i-pie"/></svg><span>Indicadores comerciales</span><small>Fase 3</small></button>
+        <button class="nav-i" data-nav="indicadores" title="Indicadores comerciales"><svg aria-hidden="true"><use href="#i-pie"/></svg><span>Indicadores comerciales</span></button>
         <button class="nav-i soon" aria-disabled="true" title="Indicadores operativos: llega en la fase 5"><svg aria-hidden="true"><use href="#i-gauge"/></svg><span>Indicadores operativos</span><small>Fase 5</small></button>
         <p class="nav-h">Administración</p>
         <button class="nav-i soon" aria-disabled="true" title="Usuarios y permisos: llega en la fase 6"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>Usuarios y permisos</span><small>Fase 6</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Catálogo de servicios: llega en la fase 3"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span><small>Fase 3</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Catálogo de normas: llega en la fase 3"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Catálogo de normas</span><small>Fase 3</small></button>
+        <button class="nav-i soon" aria-disabled="true" title="Catálogo de servicios: llega en la fase 4"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span><small>Fase 4</small></button>
+        <button class="nav-i soon" aria-disabled="true" title="Catálogo de normas: llega en la fase 4"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Catálogo de normas</span><small>Fase 4</small></button>
         <button class="nav-i" data-nav="config" title="Configuración"><svg aria-hidden="true"><use href="#i-gear"/></svg><span>Configuración</span></button>
         <button class="nav-i" data-nav="importar" title="Importación y exportación"><svg aria-hidden="true"><use href="#i-swap"/></svg><span>Importación y exportación</span></button>
       </nav>
@@ -123,6 +123,10 @@
 
     <section id="view-recibos" class="view" hidden><div id="regRecibos" class="imp"></div></section>
     <section id="view-informes" class="view" hidden><div id="regInformes" class="imp"></div></section>
+    <section id="view-clientes" class="view" hidden><div id="comClientes" class="imp"></div></section>
+    <section id="view-comercial" class="view" hidden><div id="comPipeline" class="imp"></div></section>
+    <section id="view-ordenes" class="view" hidden><div id="comOrdenes" class="imp"></div></section>
+    <section id="view-indicadores" class="view" hidden><div id="comIndicadores" class="imp"></div></section>
 
     <section id="view-servicios" class="view" hidden>
       <div class="quick" id="masterQuick" role="group" aria-label="Vistas rápidas"></div>

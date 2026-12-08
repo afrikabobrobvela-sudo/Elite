@@ -4,11 +4,12 @@
 import { businessDaysBetween } from "/business-days.js";
 import {
   $, activityMs, activityTypeOf, ago, api, apiUpload, canWrite, deleteBlock, esc, fmtHours, fmtTs, fromLocalInput, mutate,
-  openSheet, optName, pbarHtml, quoteStatusOf, redrawSheet, registerSheet, sheetOpen, stageOf, state, tagHtml, testDatalist,
+  openSheet, optName, pbarHtml, quoteStatusOf, redrawSheet, registerSheet, sheetOpen, showNotice, stageOf, state, tagHtml, testDatalist,
   timelineHtml, toLocalInput, whenInput, whenValue,
 } from "./core.js";
 import { stageTone } from "./fields.js";
 import { quoteRollup } from "./model.js";
+import { isExpired, lastContactOf, quoteDates, stageInfo } from "./commercial-model.js";
 import { readQuotePdf } from "./pdf-quote.js";
 import { AWAITING, adminSpan, followUpDue, samplesOf, testRow } from "./quotes.js";
 
@@ -23,7 +24,7 @@ const TABS = [
 ];
 
 const byItem = (a, b) => String(a.itemNo || "~").padStart(6, "0").localeCompare(String(b.itemNo || "~").padStart(6, "0")) || String(a.createdAt).localeCompare(String(b.createdAt));
-const money = (n, cur) => (n === null || n === undefined ? "" : `${Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${cur ? " " + cur : ""}`);
+export const money = (n, cur) => (n === null || n === undefined ? "" : `${Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${cur ? " " + cur : ""}`);
 const svcLabel = (s) => [s.itemNo && `Partida ${s.itemNo}`, s.test || s.description?.slice(0, 50) || "Servicio"].filter(Boolean).join(" · ");
 
 /** Todo lo que cuelga de la cotización. */
@@ -54,7 +55,7 @@ export function dossier(q) {
 
 const dis = () => (canWrite() ? "" : "disabled");
 
-function control(rec, key, type, opts = {}) {
+export function control(rec, key, type, opts = {}) {
   const v = rec?.[key];
   const a = `data-k="${key}" data-t="${type}" aria-label="${esc(opts.label ?? key)}" ${dis()}`;
   if (type === "long") return `<textarea ${a} rows="${opts.rows ?? 2}" maxlength="${opts.max ?? 2000}">${esc(v ?? "")}</textarea>`;
@@ -77,7 +78,7 @@ function control(rec, key, type, opts = {}) {
 }
 
 /** Campo con su etiqueta. */
-const field = (rec, key, label, type = "text", opts = {}) =>
+export const field = (rec, key, label, type = "text", opts = {}) =>
   type === "ids" ? `<div class="full">${control(rec, key, type, { ...opts, label })}</div>`
   : `<label class="${opts.full ? "full" : ""}">${esc(label)}${control(rec, key, type, { ...opts, label })}</label>`;
 
@@ -99,7 +100,7 @@ const blankish = (v) => v === "" || v === null || v === undefined;
 
 const COLLECTION = {
   "lab-samples": "labSamples", specimens: "specimens", evaluations: "evaluations", reports: "reports", comments: "comments",
-  quotes: "quotes", samples: "samples",
+  quotes: "quotes", samples: "samples", clients: "clients", contacts: "contacts", "purchase-orders": "purchaseOrders", billing: "billing",
 };
 const recordOf = (kind, id) => state[COLLECTION[kind]]?.find((x) => x.id === id);
 
@@ -141,8 +142,8 @@ document.addEventListener("click", async (e) => {
   if (await mutate(() => api(path, { method: "DELETE" }))) redrawSheet();
 });
 
-const saveNote = () => (canWrite() ? '<p class="autosave-note full">Se guarda solo al terminar cada campo. <b class="msg" role="status"></b></p>' : "");
-const delBtn = (kind, id, what) => (canWrite() ? `<button type="button" class="link small" data-rec-del="${kind}:${esc(id)}">Quitar ${esc(what)}</button>` : "");
+export const saveNote = () => (canWrite() ? '<p class="autosave-note full">Se guarda solo al terminar cada campo. <b class="msg" role="status"></b></p>' : "");
+export const delBtn = (kind, id, what) => (canWrite() ? `<button type="button" class="link small" data-rec-del="${kind}:${esc(id)}">Quitar ${esc(what)}</button>` : "");
 
 // --- Panel ---------------------------------------------------------------------------------------
 
@@ -157,7 +158,7 @@ registerSheet("quote", (open) => {
   const sub = `<div class="dossier-head">
       <div class="row">${tagHtml("techStatuses", r.techStatus, "")}${tagHtml("docStatuses", r.docStatus, "")}
         ${r.materialStatus ? tagHtml("materialStatuses", r.materialStatus) : ""}${r.poStatus ? tagHtml("poStatuses", r.poStatus) : ""}${r.paymentStatus ? tagHtml("paymentStatuses", r.paymentStatus) : ""}
-        <span class="tag t-idle">${esc(quoteStatusOf(q.status)?.name ?? q.status)}</span></div>
+        <span class="tag t-${esc(stageInfo(state.catalog, q.stage)?.tone ?? "idle")}">${esc(stageInfo(state.catalog, q.stage)?.name ?? q.stage)}</span></div>
       <div class="progress4">
         <span>Técnico ${pbarHtml(r.techProgress, "Avance técnico")}</span>
         <span>Documental ${pbarHtml(r.docProgress, "Avance documental")}</span>
@@ -187,43 +188,103 @@ function resumen(q, d) {
   const r = d.rollup;
   const due = followUpDue(q);
   const awaiting = AWAITING.includes(q.status);
-  const statuses = state.catalog.quoteStatuses;
-  const idx = statuses.findIndex((s) => s.key === q.status);
-  const next = q.status === "perdida" ? null : statuses[idx + 1] && statuses[idx + 1].key !== "perdida" ? statuses[idx + 1] : null;
+  const stages = state.catalog.commercialStages;
+  const stage = stageInfo(state.catalog, q.stage);
+  const path = ["solicitud", "elaboracion", "enviada", "seguimiento", "negociacion", "aceptada", "pendiente_oc", "oc_recibida"];
+  const nextKey = stage?.group === "cerrada" ? null : path[path.indexOf(q.stage) + 1] ?? null;
+  const next = nextKey ? stageInfo(state.catalog, nextKey) : null;
   const span = adminSpan(q);
   const acts = state.activities.filter((a) => a.quoteId === q.id);
   const actMs = acts.reduce((t, a) => t + activityMs(a), 0);
-  const issued = q.history[0]?.at ?? q.createdAt;
-  const accepted = q.acceptedAt ?? q.history.find((h) => h.status === "comprada")?.at ?? null;
+  const dates = quoteDates(state.catalog, q);
+  const client = state.clients.find((c) => c.id === q.clientId);
+  const contacts = state.contacts.filter((c) => c.clientId === q.clientId);
+  const contact = contacts.find((c) => c.id === q.contactId);
+  const pos = state.purchaseOrders.filter((p) => p.quoteId === q.id);
+  const bills = state.billing.filter((b) => b.quoteId === q.id);
+  const sumOf = (kind) => bills.filter((b) => b.kind === kind).reduce((t, b) => t + (b.amount ?? 0), 0);
+  const expired = isExpired(state.catalog, q);
+  const lastContact = lastContactOf(q, state.comments, state.activities);
   const del = deleteBlock(q.number || "esta cotización", () => api(`/quotes/${q.id}`, { method: "DELETE" }));
   const facts = [
-    ["Cliente", esc(q.client || "–")],
-    ["Contacto", esc(q.contact || "–")],
+    ["Cliente", client ? `<button class="link" data-open="client" data-id="${esc(client.id)}">${esc(client.name)}</button>` : esc(q.client || "–")],
+    ["Contacto", esc([contact?.name || q.contact, contact?.email || q.contactEmail].filter(Boolean).join(" · ") || "–")],
     ["Consultor responsable", esc(q.consultant || q.salesRep || "–")],
     ["Número de cotización", esc(q.number || "–")],
-    ["Emisión", esc(fmtTs(issued, "–"))],
-    ["Aceptación", esc(fmtTs(accepted, "–"))],
-    ["Importe cotizado", esc(money(q.amount, q.currency) || "–")],
+    ["Solicitud", esc(fmtTs(dates.requested, "–"))],
+    ["Elaboración", esc(fmtTs(dates.elaborated, "–"))],
+    ["Envío", esc(fmtTs(dates.sent, "–"))],
+    ["Vigencia", esc(q.validUntil ? fmtTs(q.validUntil) : "–") + (expired ? ' <span class="tag t-blocked">Vencida</span>' : "")],
+    ["Aceptación", esc(fmtTs(dates.accepted, "–"))],
+    ["Importe total", esc(money(q.amount, q.currency) || "–")],
     ["Importe aceptado", esc(money(q.amountAccepted, q.currency) || "–")],
+    ["Probabilidad", esc(q.probability !== null && q.probability !== undefined ? q.probability + " %" : "–")],
     ["Orden de compra", esc([q.poNumber, q.poReceivedAt && "llegó " + fmtTs(q.poReceivedAt)].filter(Boolean).join(" · ") || "–")],
+    ["Facturado / pagado", esc(bills.length ? `${money(sumOf("factura"), q.currency)} / ${money(sumOf("pago"), q.currency)}` : "–")],
     ["Estado financiero", tagHtml("paymentStatuses", r.paymentStatus, "–")],
+    ["Último contacto", esc(fmtTs(lastContact, "–"))],
+    ["Próximo seguimiento", esc(q.nextFollowUpOn ? fmtTs(q.nextFollowUpOn) : "–")],
     ["Fecha compromiso", esc(r.dueOn ? fmtTs(r.dueOn) : "–")],
     ["Próxima acción", esc(r.nextAction || "–")],
   ];
+  const clientOpts = state.clients.map((c) => ({ key: c.id, name: c.name }));
+  const contactOpts = contacts.map((c) => ({ key: c.id, name: [c.name, c.role].filter(Boolean).join(" · ") }));
+  const poForm = (p) => `<details class="rec-item" ${sheetOpen()?.openRec === p.id ? "open" : ""} data-rec-id="${esc(p.id)}">
+      <summary><b>${esc(p.number || "OC sin número")}</b> ${tagHtml("purchaseOrderStatuses", p.status)}
+        <span class="note">${esc([p.receivedAt && "llegó " + fmtTs(p.receivedAt), money(p.amount, p.currency)].filter(Boolean).join(" · "))}</span></summary>
+      <form class="grid three" data-rec="purchase-orders" data-id="${esc(p.id)}" data-autosave="change">
+        ${field(p, "number", "Número de OC")}${field(p, "receivedAt", "Llegada", "date")}${field(p, "status", "Estado", "enum", { list: "purchaseOrderStatuses", blank: false })}
+        ${field(p, "amount", "Importe", "number")}${field(p, "currency", "Moneda")}
+        ${field(p, "notes", "Notas", "long", { full: true })}
+        ${p.source ? `<p class="note full">Origen: ${esc(p.source)}</p>` : ""}${saveNote()}
+      </form><div class="row end">${delBtn("purchase-orders", p.id, "orden de compra")}</div></details>`;
+  const billRow = (b) => `<form class="grid three" data-rec="billing" data-id="${esc(b.id)}" data-autosave="change" aria-label="${esc(optName("billingKinds", b.kind))} ${esc(b.number)}">
+      ${field(b, "kind", "Tipo", "enum", { list: "billingKinds", blank: false })}${field(b, "number", "Folio o referencia")}${field(b, "at", "Fecha", "date")}
+      ${field(b, "amount", "Importe", "number")}${field(b, "currency", "Moneda")}
+      ${field(b, "purchaseOrderId", "Orden de compra", "enum", { options: pos.map((p) => ({ key: p.id, name: p.number || "OC sin número" })), blankLabel: "Sin OC" })}
+      <div class="row end full">${delBtn("billing", b.id, "registro")}</div></form>`;
   const body = `
-    <div class="row"><span class="note">Estado comercial: <b>${esc(quoteStatusOf(q.status).name)}</b> desde hace ${esc(ago(q.statusSince))}</span></div>
-    ${due !== null ? `<p class="remind"><span>Lleva <b>${due} días</b> sin seguimiento. Contacta al cliente y regístralo aquí.</span></p>` : ""}
+    <div class="row"><span class="note">Etapa comercial: <span class="tag t-${esc(stage?.tone ?? "idle")}">${esc(stage?.name ?? q.stage)}</span> desde hace ${esc(ago(q.statusSince))}</span></div>
+    ${due !== null ? `<p class="remind"><span>${q.nextFollowUpOn && q.nextFollowUpOn <= new Date().toISOString().slice(0, 10) ? "Hoy toca el seguimiento programado." : `Lleva <b>${due} días</b> sin seguimiento.`} Contacta al cliente y regístralo aquí.</span></p>` : ""}
+    ${expired ? `<p class="remind"><span>La vigencia terminó el ${esc(fmtTs(q.validUntil))} y el cliente no ha respondido. Renuévala o márcala como Vencida.</span></p>` : ""}
     <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
-    ${canWrite() ? `<div class="sec"><h4>Cambiar estado comercial</h4><div class="row">
+    ${canWrite() ? `<div class="sec"><h4>Cambiar etapa comercial</h4><div class="row">
       ${awaiting ? `<button class="primary" id="qFollowBtn">Registrar seguimiento</button>` : ""}
       ${next ? `<button class="${awaiting ? "" : "primary"}" id="qNextBtn">Pasar a ${esc(next.name)}</button>` : ""}
-      <select id="qStatusSel" aria-label="Elegir estado">${statuses.map((s) => `<option value="${s.key}" ${s.key === q.status ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
+      <select id="qStatusSel" aria-label="Elegir etapa">${stages.map((s) => `<option value="${s.key}" ${s.key === q.stage ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
       <button id="qSetBtn">Mover</button></div>
       <div class="grid">
         ${whenInput("qAt", "Fecha y hora del cambio")}
         <label>Nota<input id="qNota" aria-label="Nota del cambio" maxlength="500" placeholder="Opcional (ej. cliente pidió ajuste de precio)"></label>
       </div>
-      <p class="note">Si fue otro día, cambia la fecha antes de mover. Las fechas ya registradas se corrigen en el Historial.</p></div>` : ""}
+      <p class="note">Si fue otro día, cambia la fecha antes de mover. Las fechas ya registradas se corrigen en el Historial. Al pasar a Aceptada, Pendiente de OC u OC recibida se crean solos los servicios de las partidas que todavía no tienen uno.</p></div>` : ""}
+    <div class="sec"><h4>Seguimiento comercial</h4>
+    <form class="grid" data-rec="quotes" data-id="${esc(q.id)}" data-autosave="change">
+      ${field(q, "clientId", "Ficha del cliente", "enum", { options: clientOpts, blankLabel: "Sin ficha (se crea con el nombre)" })}
+      ${field(q, "contactId", "Contacto", "enum", { options: contactOpts, blankLabel: contacts.length ? "Sin elegir" : "El cliente no tiene contactos" })}
+      ${field(q, "contactEmail", "Correo del contacto")}
+      ${field(q, "requestedAt", "Fecha de solicitud", "date")}${field(q, "sentAt", "Fecha de envío", "date")}
+      ${field(q, "validUntil", "Vigencia", "day")}
+      ${field(q, "subtotal", "Importe antes de impuestos", "number")}${field(q, "discount", "Descuentos", "number")}
+      ${field(q, "probability", "Probabilidad (%)", "int")}${field(q, "nextFollowUpOn", "Próxima fecha de seguimiento", "day")}
+      ${field(q, "clientResponse", "Respuesta del cliente", "long", { full: true })}
+      ${field(q, "rejectReason", "Motivo de rechazo", "text", { full: true, max: 500 })}
+      ${saveNote()}
+    </form></div>
+    <div class="sec"><h4>Órdenes de compra (${pos.length})</h4>
+      ${pos.map(poForm).join("") || '<p class="note">Sin órdenes de compra registradas.</p>'}
+      ${canWrite() ? `<form class="grid three" data-rec="purchase-orders" data-fixed='${esc(JSON.stringify({ quoteId: q.id }))}'>
+        ${field({}, "number", "Número de OC")}${field({}, "receivedAt", "Llegada", "date")}${field({}, "amount", "Importe", "number")}
+        <div class="row full"><button type="submit">Registrar orden de compra</button>
+          <span class="note">Al registrarla, la cotización pasa a "Orden de compra recibida" y sus servicios que la esperaban siguen a "Pendiente de material".</span></div></form>` : ""}
+    </div>
+    <div class="sec"><h4>Facturas y pagos (${bills.length})</h4>
+      ${bills.map(billRow).join("") || '<p class="note">Sin facturas ni pagos registrados.</p>'}
+      ${canWrite() ? `<form class="grid three" data-rec="billing" data-fixed='${esc(JSON.stringify({ quoteId: q.id }))}'>
+        ${field({ kind: "factura" }, "kind", "Tipo", "enum", { list: "billingKinds", blank: false })}${field({}, "number", "Folio o referencia")}${field({}, "amount", "Importe", "number")}
+        ${field({}, "at", "Fecha", "date")}
+        <div class="row end full"><button type="submit">Agregar</button></div></form>` : ""}
+    </div>
     <div class="sec"><h4>Datos de la cotización</h4>
     <form class="grid" id="quoteForm" data-autosave="change">
       <label>Número de cotización<input id="q_number" value="${esc(q.number)}" ${dis()}></label>
@@ -234,8 +295,8 @@ function resumen(q, d) {
       <label>Importe cotizado<input id="q_amount" type="number" min="0" step="any" value="${esc(q.amount ?? "")}" ${dis()}></label>
       <label>Importe aceptado<input id="q_amountAccepted" type="number" min="0" step="any" value="${esc(q.amountAccepted ?? "")}" ${dis()}></label>
       <label>Moneda<input id="q_currency" maxlength="10" placeholder="MXN" value="${esc(q.currency)}" ${dis()}></label>
-      <label>Número de orden de compra<input id="q_poNumber" maxlength="60" value="${esc(q.poNumber)}" ${dis()}></label>
-      <label>Llegada de la orden de compra<input id="q_poReceivedAt" type="datetime-local" value="${toLocalInput(q.poReceivedAt)}" ${dis()}></label>
+      <label>Número de orden de compra<input id="q_poNumber" maxlength="60" value="${esc(q.poNumber)}" ${dis()} ${pos.length ? 'readonly title="Se toma de las órdenes de compra registradas"' : ""}></label>
+      <label>Llegada de la orden de compra<input id="q_poReceivedAt" type="datetime-local" value="${toLocalInput(q.poReceivedAt)}" ${dis()} ${pos.length ? 'readonly title="Se toma de las órdenes de compra registradas"' : ""}></label>
       <label>Aceptación del cliente<input id="q_acceptedAt" type="datetime-local" value="${toLocalInput(q.acceptedAt)}" ${dis()}></label>
       <label class="full">Próxima acción<input id="q_nextAction" maxlength="300" value="${esc(q.nextAction)}" ${dis()}></label>
       ${q.tests ? `<label class="full">Pruebas solicitadas (texto anterior a las partidas)<textarea id="q_tests" rows="2" ${dis()}>${esc(q.tests)}</textarea></label>` : ""}
@@ -250,15 +311,20 @@ function resumen(q, d) {
     ${del.html}`;
   const bind = () => {
     del.bind();
-    const moveTo = async (status) => {
+    const moveTo = async (stage) => {
       const note = ($("qNota")?.value || "").trim();
       const at = whenValue("qAt");
       document.activeElement?.blur();
-      await mutate(() => api(`/quotes/${q.id}/status-changes`, { method: "POST", body: { status, note: note || undefined, at } }));
+      const res = await mutate(() => api(`/quotes/${q.id}/status-changes`, { method: "POST", body: { stage, note: note || undefined, at } }));
+      const n = res?.meta?.servicesCreated;
+      if (n) showNotice(`Se ${n === 1 ? "creó 1 servicio" : `crearon ${n} servicios`} en el Control maestro con las partidas de la cotización.`);
     };
     if ($("qNextBtn")) $("qNextBtn").onclick = () => moveTo(next.key);
-    if ($("qFollowBtn")) $("qFollowBtn").onclick = () => moveTo("seguimiento");
-    if ($("qSetBtn")) $("qSetBtn").onclick = () => $("qStatusSel").value !== q.status && moveTo($("qStatusSel").value);
+    if ($("qFollowBtn")) $("qFollowBtn").onclick = () => moveTo(q.stage === "negociacion" ? "negociacion" : "seguimiento");
+    if ($("qSetBtn")) $("qSetBtn").onclick = () => $("qStatusSel").value !== q.stage && moveTo($("qStatusSel").value);
+    for (const det of document.querySelectorAll("#sheetHost details.rec-item")) {
+      det.addEventListener("toggle", () => { if (det.open) sheetOpen().openRec = det.dataset.recId; });
+    }
     $("quoteForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!canWrite()) return;
@@ -306,7 +372,7 @@ function partidas(q, d) {
         <p class="note" id="qiMsg" role="status"></p>` : ""}
       ${canWrite() && missing.length ? `<div class="callout"><span>${missing.length === 1 ? "La partida " + missing[0] + " no tiene" : `${missing.length} partidas no tienen`} servicio en seguimiento.</span>
         <button class="primary" id="qGenServices">Crear ${missing.length === 1 ? "su servicio" : `sus ${missing.length} servicios`}</button></div>
-        <p class="note">Se crea un servicio por partida con su prueba y cantidad. Empieza en "${q.poReceivedAt || q.status === "comprada" ? "Pendiente de material" : "Pendiente de orden de compra"}".</p>` : ""}
+        <p class="note">Se crea un servicio por partida con su prueba y cantidad. Empieza en "${q.poReceivedAt || q.stage === "oc_recibida" ? "Pendiente de material" : "Pendiente de orden de compra"}".</p>` : ""}
     </div>
     <div class="sec"><h4>Servicios en seguimiento (${d.services.length})</h4>
       ${d.services.length ? `<div class="tbl-scroll"><table class="dtable"><thead><tr><th>Partida</th><th>Servicio</th><th>Responsable</th><th>Etapa</th><th>Avance técnico</th><th>Compromiso</th></tr></thead>
@@ -591,7 +657,7 @@ function historial(q, d, open) {
       ${items.length ? `<ol class="feed">${items.map((x) => `<li><span class="when">${esc(fmtTs(x.at))}</span><span class="tag t-idle">${esc(x.kind)}</span>
           <span>${x.what}${x.note ? ` <span class="note">· ${esc(x.note)}</span>` : ""}${x.by ? ` <span class="note">· ${esc(who(x.by))}</span>` : ""}</span></li>`).join("")}</ol>` : '<p class="note">Sin movimientos.</p>'}
     </div>
-    <div class="sec"><h4>Estado comercial</h4>${timelineHtml(q.history.map((h) => ({ id: h.id, key: h.status, label: quoteStatusOf(h.status)?.name || h.status, at: h.at, note: h.note })), "perdida", `/quotes/${q.id}`)}</div>`;
+    <div class="sec"><h4>Etapas comerciales</h4>${timelineHtml(q.history.map((h) => ({ id: h.id, key: h.stage ?? h.status, label: stageInfo(state.catalog, h.stage)?.name || quoteStatusOf(h.status)?.name || h.status, at: h.at, note: h.note })), "rechazada", `/quotes/${q.id}`)}</div>`;
   const bind = () => {
     if ($("loadQChanges")) $("loadQChanges").onclick = async () => {
       try {
@@ -647,9 +713,10 @@ function newQuote(open) {
       <label class="full">Cliente<input id="q_client" value="${esc(q.client)}"></label>
       <label>Contacto<input id="q_contact" maxlength="200"></label>
       <label>Consultor responsable<input id="q_consultant" maxlength="100"></label>
+      <label>Etapa inicial<select id="q_stage"><option value="elaboracion">Elaborando cotización</option><option value="solicitud">Solicitud recibida</option></select></label>
       <label class="full">Notas<textarea id="q_notes" rows="2"></textarea></label>
       <fieldset class="full dates"><legend>Fechas (si la cotización ya avanzó, llena las que apliquen)</legend><div class="grid">
-          ${dateInput("n_emision", "Emisión", toLocalInput(new Date().toISOString()), true)}
+          ${dateInput("n_emision", "Emisión (o solicitud)", toLocalInput(new Date().toISOString()), true)}
           ${dateInput("n_enviada", "Envío al cliente")}
           ${dateInput("n_seguimiento", "Último seguimiento")}
           ${dateInput("n_comprada", "Compra (llegada de la orden de compra)")}
@@ -666,6 +733,9 @@ function newQuote(open) {
       const body = {};
       for (const k of ["number", "salesRep", "client", "notes", "contact", "consultant"]) body[k] = $("q_" + k).value.trim();
       body.items = JSON.parse($("q_items").value || "[]");
+      body.stage = $("q_stage").value;
+      const chosen = state.clients.find((c) => c.id === open.opts.clientId);
+      if (chosen && body.client === chosen.name) body.clientId = chosen.id;
       // Alta con su recorrido: emisión y, si ya pasaron, envío, seguimiento y compra, en orden.
       const steps = [["enviada", "n_enviada"], ["seguimiento", "n_seguimiento"], ["comprada", "n_comprada"]]
         .map(([status, id]) => ({ status, at: fromLocalInput($(id).value) }))
@@ -703,8 +773,9 @@ function bindItems(q, isNew) {
       ? `<ol class="plain items">${items.map((it, i) => `<li><span class="n">${i + 1}</span><span class="t">${esc(it.test)}</span>${
           canWrite()
             ? `<label class="qty">Cantidad<input type="number" min="1" max="9999" value="${it.quantity}" data-item-qty="${i}" aria-label="Cantidad de la partida ${i + 1}"></label>
+               <label class="qty">Precio unitario<input type="number" min="0" step="any" value="${esc(it.unitPrice ?? "")}" data-item-price="${i}" aria-label="Precio unitario de la partida ${i + 1}"></label>
                <button type="button" class="link small" data-item-del="${i}" aria-label="Quitar partida ${i + 1}">Quitar</button>`
-            : `<span class="qty">${it.quantity}</span>`
+            : `<span class="qty">${it.quantity}${it.unitPrice !== null && it.unitPrice !== undefined ? " · " + esc(money(it.unitPrice)) : ""}</span>`
         }</li>`).join("")}</ol>
         <p class="note">${items.length} partida${items.length === 1 ? "" : "s"} · ${items.reduce((t, it) => t + it.quantity, 0)} pruebas en total</p>`
       : `<p class="note">Sin partidas. Agrega cada prueba de la cotización con su cantidad.</p>`;
@@ -748,6 +819,13 @@ function bindItems(q, isNew) {
     if (b) save(items.filter((_, i) => i !== Number(b.dataset.itemDel)));
   });
   $("qItems").addEventListener("change", (e) => {
+    const p = e.target.dataset?.itemPrice;
+    if (p !== undefined) {
+      const raw = e.target.value;
+      const unitPrice = raw === "" ? null : Number(raw);
+      if (unitPrice !== null && !(unitPrice >= 0)) return void (e.target.value = items[p].unitPrice ?? "");
+      return void save(items.map((it, k) => (k === Number(p) ? { ...it, unitPrice } : it)));
+    }
     const i = e.target.dataset?.itemQty;
     if (i === undefined) return;
     const quantity = Number(e.target.value);
