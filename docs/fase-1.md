@@ -143,3 +143,20 @@ aplica todas las pendientes en orden.
 - Las fechas escritas como 03/04/2026 se leen como día/mes/año.
 - El historial de modificaciones empieza con esta versión; los cambios anteriores solo están en el
   historial de etapas.
+
+## Despliegue automático desde GitHub
+
+Desde esta versión, `.github/workflows/deploy.yml` publica la plataforma solo, cada vez que algo
+llega a `main` (al fusionar un PR). En orden: pruebas, punto de restauración de la base (Time Travel
+de D1), migraciones pendientes y publicación del Worker. Si las pruebas fallan, no se publica nada.
+También se puede correr a mano en GitHub → Actions → Desplegar → Run workflow.
+
+Necesita dos secretos del repositorio: `CLOUDFLARE_API_TOKEN` (token de API con permiso de editar
+Workers y D1) y `CLOUDFLARE_ACCOUNT_ID`. Sin ellos el flujo avisa y no despliega. Las contraseñas de
+la página siguen en Cloudflare y no se tocan.
+
+Como el repositorio es público, el flujo no descarga datos de la base: el respaldo es el punto de
+restauración de D1, que se queda en Cloudflare. Para regresar la base a un momento anterior:
+`npx wrangler d1 time-travel restore elite --timestamp=<fecha y hora UTC>` (la hora aparece en el
+registro del despliegue). `npm run respaldo` y `configurar.cmd` siguen funcionando para un respaldo
+completo en la computadora.
