@@ -59,7 +59,7 @@
         <button class="icon-btn side-toggle" id="sideToggle" aria-label="Contraer menú" aria-expanded="true"><svg aria-hidden="true"><use href="#i-collapse"/></svg></button></div>
       <nav class="nav" id="nav">
         <p class="nav-h">Espacio de trabajo</p>
-        <button class="nav-i soon" aria-disabled="true" title="Inicio / Dashboard: llega en la fase 5"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Inicio / Dashboard</span><small>Fase 5</small></button>
+        <button class="nav-i" data-nav="inicio" title="Inicio / Dashboard"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Inicio / Dashboard</span></button>
         <button class="nav-i" data-nav="actividades" title="Mis actividades"><svg aria-hidden="true"><use href="#i-check"/></svg><span>Mis actividades</span></button>
         <button class="nav-i" data-nav="notificaciones" title="Notificaciones"><svg aria-hidden="true"><use href="#i-bell"/></svg><span>Notificaciones</span></button>
         <p class="nav-h">Gestión comercial</p>
@@ -78,7 +78,7 @@
         <button class="nav-i" data-nav="productividad" data-anchor="timeline" title="Registro de tiempos"><svg aria-hidden="true"><use href="#i-clock"/></svg><span>Registro de tiempos</span></button>
         <button class="nav-i" data-nav="productividad" title="Mi productividad"><svg aria-hidden="true"><use href="#i-chart"/></svg><span>Mi productividad</span></button>
         <button class="nav-i" data-nav="indicadores" title="Indicadores comerciales"><svg aria-hidden="true"><use href="#i-pie"/></svg><span>Indicadores comerciales</span></button>
-        <button class="nav-i soon" aria-disabled="true" title="Indicadores operativos: llega en la fase 5"><svg aria-hidden="true"><use href="#i-gauge"/></svg><span>Indicadores operativos</span><small>Fase 5</small></button>
+        <button class="nav-i" data-nav="operativos" title="Indicadores operativos"><svg aria-hidden="true"><use href="#i-gauge"/></svg><span>Indicadores operativos</span></button>
         <p class="nav-h">Administración</p>
         <button class="nav-i soon" aria-disabled="true" title="Usuarios y permisos: llega en la fase 6"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>Usuarios y permisos</span><small>Fase 6</small></button>
         <button class="nav-i" data-nav="catservicios" title="Catálogo de servicios"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span></button>
@@ -127,6 +127,8 @@
     <section id="view-comercial" class="view" hidden><div id="comPipeline" class="imp"></div></section>
     <section id="view-ordenes" class="view" hidden><div id="comOrdenes" class="imp"></div></section>
     <section id="view-indicadores" class="view" hidden><div id="comIndicadores" class="imp"></div></section>
+    <section id="view-inicio" class="view" hidden><div id="dashHost" class="imp"></div></section>
+    <section id="view-operativos" class="view" hidden><div id="opsHost" class="imp"></div></section>
     <section id="view-actividades" class="view" hidden><div id="planTasks" class="imp"></div></section>
     <section id="view-notificaciones" class="view" hidden><div id="planAlerts" class="imp"></div></section>
     <section id="view-calendario" class="view" hidden><div id="planCal" class="imp"></div></section>
@@ -235,8 +237,8 @@
       </div>
       <div class="kpis six">
         <div class="kpi"><b id="pHours">–</b><span>Tiempo registrado</span></div>
-        <div class="kpi"><b id="pAdminPct">–</b><span>Administrativo</span></div>
-        <div class="kpi"><b id="pEvalPct">–</b><span>Evaluación</span></div>
+        <div class="kpi"><b id="pAdminPct">–</b><span>Comercial</span></div>
+        <div class="kpi"><b id="pEvalPct">–</b><span>Técnico</span></div>
         <div class="kpi"><b id="pSent">–</b><span>Cotizaciones enviadas</span></div>
         <div class="kpi"><b id="pReceived">–</b><span>Muestras recibidas</span></div>
         <div class="kpi"><b id="pDelivered">–</b><span>Reportes entregados</span></div>
@@ -256,6 +258,8 @@
           <div id="chartTypes"></div>
         </figure>
       </div>
+
+      <div id="prodIndicators" class="imp"></div>
 
       <div class="row between">
         <h3 class="h" id="timelineH">Línea del tiempo</h3>

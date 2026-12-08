@@ -45,7 +45,7 @@ export function renderProductivity() {
   const from = periodStart();
   const now = Date.now();
   const acts = state.activities.filter((a) => new Date(a.startedAt) >= from);
-  const groupMs = { admin: 0, eval: 0, otro: 0 };
+  const groupMs = Object.fromEntries(GROUPS().map((g) => [g, 0]));
   const typeMs = {};
   for (const a of acts) {
     const t = activityTypeOf(a.type);
@@ -53,7 +53,7 @@ export function renderProductivity() {
     groupMs[t?.group ?? "otro"] += ms;
     typeMs[a.type] = (typeMs[a.type] ?? 0) + ms;
   }
-  const totalMs = groupMs.admin + groupMs.eval + groupMs.otro;
+  const totalMs = Object.values(groupMs).reduce((n, v) => n + v, 0);
   const pct = (ms) => (totalMs ? Math.round((100 * ms) / totalMs) + "%" : "–");
 
   // Carga actual
@@ -65,8 +65,8 @@ export function renderProductivity() {
   // Periodo
   const events = eventsInRange(from);
   $("pHours").textContent = fmtHours(totalMs);
-  $("pAdminPct").textContent = pct(groupMs.admin);
-  $("pEvalPct").textContent = pct(groupMs.eval);
+  $("pAdminPct").textContent = pct(groupMs.comercial);
+  $("pEvalPct").textContent = pct(groupMs.tecnico);
   $("pSent").textContent = events.filter((e) => e.kind === "quote" && e.ev.status === "enviada").length;
   $("pReceived").textContent = events.filter((e) => e.kind === "sample" && e.ev.stage === "recibido").length;
   $("pDelivered").textContent = events.filter((e) => e.kind === "sample" && e.ev.stage === "entregado").length;
@@ -96,13 +96,13 @@ export function renderProductivity() {
 
 // --- Gráfica 1: horas por día (o semana) apiladas por grupo ---------------------------------
 
-const GROUPS = ["admin", "eval", "otro"];
+const GROUPS = () => state.catalog.activityGroups.map((g) => g.key);
 
 function renderStackedChart(acts, from, now) {
   const weekly = periodDays > 31;
   const buckets = [];
   for (const d = weekly ? startOfWeek(from) : startOfDay(from); d.getTime() <= now; d.setDate(d.getDate() + (weekly ? 7 : 1))) {
-    buckets.push({ d: new Date(d), ms: { admin: 0, eval: 0, otro: 0 } });
+    buckets.push({ d: new Date(d), ms: Object.fromEntries(GROUPS().map((g) => [g, 0])) });
   }
   const keyOf = (t) => (weekly ? startOfWeek(t) : startOfDay(t)).getTime();
   const byKey = new Map(buckets.map((b) => [b.d.getTime(), b]));
@@ -110,22 +110,23 @@ function renderStackedChart(acts, from, now) {
     const b = byKey.get(keyOf(a.startedAt));
     if (b) b.ms[activityTypeOf(a.type)?.group ?? "otro"] += activityMs(a, now);
   }
-  const maxH = Math.max(1, ...buckets.map((b) => (b.ms.admin + b.ms.eval + b.ms.otro) / 36e5));
+  const sumMs = (b) => Object.values(b.ms).reduce((n, v) => n + v, 0);
+  const maxH = Math.max(1, ...buckets.map((b) => sumMs(b) / 36e5));
   const top = Math.ceil(maxH / 2) * 2; // tope par para que la línea media caiga en entero
   const names = Object.fromEntries(state.catalog.activityGroups.map((g) => [g.key, g.name]));
   const label = (d) => (weekly ? `Sem. ${d.getDate()}/${d.getMonth() + 1}` : d.toLocaleDateString("es-MX", { weekday: "short", day: "numeric" }));
   const showEvery = buckets.length > 14 ? Math.ceil(buckets.length / 10) : 1;
 
   $("chartHours").innerHTML = `
-    <div class="legend">${GROUPS.map((g) => `<span><i class="sw g-${g}"></i>${esc(names[g])}</span>`).join("")}</div>
+    <div class="legend">${GROUPS().map((g) => `<span><i class="sw g-${g}"></i>${esc(names[g])}</span>`).join("")}</div>
     <div class="stack-chart">
       <div class="yaxis"><span>${top} h</span><span>${top / 2} h</span><span>0</span></div>
       <div class="plot">
         ${buckets
           .map((b, i) => {
-            const total = b.ms.admin + b.ms.eval + b.ms.otro;
-            const tip = `${label(b.d)}: ${GROUPS.map((g) => `${names[g]} ${fmtHours(b.ms[g])}`).join(" · ")} · Total ${fmtHours(total)}`;
-            const segs = GROUPS.filter((g) => b.ms[g] > 0)
+            const total = sumMs(b);
+            const tip = `${label(b.d)}: ${GROUPS().map((g) => `${names[g]} ${fmtHours(b.ms[g])}`).join(" · ")} · Total ${fmtHours(total)}`;
+            const segs = GROUPS().filter((g) => b.ms[g] > 0)
               .map((g) => `<i class="seg g-${g}" data-h="${((100 * b.ms[g]) / 36e5 / top).toFixed(2)}%"></i>`)
               .join("");
             return `<div class="bar" data-tip="${esc(tip)}" tabindex="0" aria-label="${esc(tip)}"><div class="segs">${segs}</div>
@@ -135,8 +136,8 @@ function renderStackedChart(acts, from, now) {
       </div>
     </div>
     <details class="tableview"><summary>Ver como tabla</summary>
-      <table><thead><tr><th>${weekly ? "Semana" : "Día"}</th>${GROUPS.map((g) => `<th>${esc(names[g])}</th>`).join("")}<th>Total</th></tr></thead>
-      <tbody>${buckets.map((b) => `<tr><td>${esc(label(b.d))}</td>${GROUPS.map((g) => `<td>${fmtHours(b.ms[g])}</td>`).join("")}<td>${fmtHours(b.ms.admin + b.ms.eval + b.ms.otro)}</td></tr>`).join("")}</tbody></table>
+      <table><thead><tr><th>${weekly ? "Semana" : "Día"}</th>${GROUPS().map((g) => `<th>${esc(names[g])}</th>`).join("")}<th>Total</th></tr></thead>
+      <tbody>${buckets.map((b) => `<tr><td>${esc(label(b.d))}</td>${GROUPS().map((g) => `<td>${fmtHours(b.ms[g])}</td>`).join("")}<td>${fmtHours(sumMs(b))}</td></tr>`).join("")}</tbody></table>
     </details>`;
   applySizes($("chartHours"));
 }

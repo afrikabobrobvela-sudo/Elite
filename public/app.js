@@ -13,10 +13,11 @@ import { bindWipe, renderWipe } from "./js/wipe.js";
 import { renderRegistry } from "./js/registry.js";
 import { renderCommercial } from "./js/commercial.js";
 import { applyCalendar, renderPlanning } from "./js/planning.js";
+import { renderAnalytics } from "./js/analytics.js";
 import { bindSampleControls, renderSamples } from "./js/samples.js";
 
 const POLL_MS = 10_000;
-const VIEWS = ["servicios", "muestras", "cotizaciones", "recibos", "informes", "productividad", "importar", "config", "clientes", "comercial", "ordenes", "indicadores", "actividades", "notificaciones", "calendario", "equipos", "catservicios", "catnormas"];
+const VIEWS = ["servicios", "muestras", "cotizaciones", "recibos", "informes", "productividad", "importar", "config", "clientes", "comercial", "ordenes", "indicadores", "actividades", "notificaciones", "calendario", "equipos", "catservicios", "catnormas", "inicio", "operativos"];
 const TITLES = {
   servicios: "Control maestro de servicios",
   muestras: "Tablero Kanban",
@@ -36,8 +37,10 @@ const TITLES = {
   equipos: "Equipos de laboratorio",
   catservicios: "Catálogo de servicios",
   catnormas: "Catálogo de normas",
+  inicio: "Inicio",
+  operativos: "Indicadores operativos",
 };
-state.view = "servicios";
+state.view = "inicio";
 
 // --- Apariencia: tema, densidad y menú contraído (se recuerdan en este navegador). ---
 const pref = (k, v) => {
@@ -94,6 +97,7 @@ function render() {
   if (state.view === "recibos" || state.view === "informes") renderRegistry(state.view);
   renderCommercial(state.view);
   renderPlanning(state.view);
+  renderAnalytics(state.view);
 }
 
 function setLive(s) {
