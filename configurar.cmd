@@ -43,7 +43,7 @@ call npm install || goto :error
 
 echo.
 echo [4/5] Revisando la sesion de Cloudflare...
-call npx wrangler whoami >nul 2>nul || (
+call npx wrangler whoami 2>&1 | findstr /i /c:"not authenticated" >nul && (
   echo Se abrira el navegador para entrar a tu cuenta de Cloudflare. Autoriza y regresa a esta ventana.
   call npx wrangler login || goto :error
 )
@@ -60,34 +60,6 @@ call npm run deploy || goto :error
 echo.
 echo === Listo. Recarga la pagina en el navegador. ===
 echo El respaldo de hoy quedo en la carpeta "respaldos" de esta carpeta.
-pause
-exit /b 0
-
-:error
-) else (
-  echo [1/5] Carpeta descargada como zip: no hace falta git pull.
-)
-
-echo.
-echo [2/4] Instalando dependencias (npm install)...
-where npm >nul 2>nul || (
-  echo No encuentro npm. Instala Node.js LTS desde https://nodejs.org, cierra esta ventana y vuelve a abrir configurar.cmd.
-  goto :error
-)
-call npm install || goto :error
-
-echo.
-echo [3/4] Respaldando y actualizando la base de datos en linea...
-call npm run respaldo || goto :error
-echo       Si pregunta si quieres continuar, escribe y y presiona Enter.
-call npm run db:migrate:remote || goto :error
-
-echo.
-echo [4/4] Publicando la pagina (npm run deploy)...
-call npm run deploy || goto :error
-
-echo.
-echo === Listo. Recarga la pagina en el navegador. ===
 pause
 exit /b 0
 
