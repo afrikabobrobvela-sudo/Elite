@@ -9,6 +9,7 @@ import { bindProductivityControls, renderProductivity } from "./js/productivity.
 import { bindQuoteControls, quotesDue, renderQuotes } from "./js/quotes.js";
 import "./js/expediente.js";
 import { bindSettingsControls, renderSettings } from "./js/settings.js";
+import { bindWipe, renderWipe } from "./js/wipe.js";
 import { renderRegistry } from "./js/registry.js";
 import { renderCommercial } from "./js/commercial.js";
 import { applyCalendar, renderPlanning } from "./js/planning.js";
@@ -89,7 +90,7 @@ function render() {
   if (state.view === "muestras") renderSamples();
   if (state.view === "cotizaciones") renderQuotes();
   if (state.view === "productividad") renderProductivity();
-  if (state.view === "config") renderSettings();
+  if (state.view === "config") { renderSettings(); renderWipe(); }
   if (state.view === "recibos" || state.view === "informes") renderRegistry(state.view);
   renderCommercial(state.view);
   renderPlanning(state.view);
@@ -294,6 +295,7 @@ bindQuoteControls();
 bindProductivityControls();
 bindMasterControls();
 bindSettingsControls();
+bindWipe();
 bindImporterControls();
 
 (async () => {
