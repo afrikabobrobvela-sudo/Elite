@@ -2,7 +2,8 @@
 // Cada renglón es un servicio (una muestra de la plataforma): la misma información que el tablero
 // Kanban, así que un cambio aquí se ve allá y al revés.
 import { dueStatus } from "/business-days.js";
-import { $, api, applySizes, canWrite, esc, isMine, matchesQuery, mutate, openSheet, quoteById, state } from "./core.js";
+import { $, api, applySizes, canWrite, columnOf, esc, evaluationsOf, isDone, isMine, matchesQuery, mutate, openSheet, pbarHtml, quoteById, state, tagHtml } from "./core.js";
+import { quoteRollup } from "./model.js";
 import { fieldCell, fieldInput, fieldOf, fieldText, optionsOf, readInput, serviceFields, sortValue, stageTone } from "./fields.js";
 import { download, writeXlsx } from "./xlsx.js";
 
@@ -44,17 +45,17 @@ let pendingRender = false;
 const ACTIVE_REPORT = ["pendiente", "elaborando", "revision", "correccion", "autorizacion"];
 export const QUICK = [
   ["todos", "Todos", () => true],
-  ["mios", "Mis servicios", (s) => s.stage !== "entregado" && isMine(s)],
-  ["sin_material", "Sin material", (s) => s.materialStatus === "sin_material"],
+  ["mios", "Mis servicios", (s) => !isDone(s) && isMine(s)],
+  ["sin_material", "Sin material", (s) => s.materialStatus === "sin_material" || s.stage === "pendiente_material"],
   ["vobo", "Pendientes de VoBo", (s) => s.stage === "vobo" || s.receiptStatus === "vobo"],
-  ["maquinado", "En maquinado", (s) => s.stage === "maquinado"],
+  ["maquinado", "En maquinado", (s) => s.stage === "maquinado" || s.stage === "pendiente_maquinado"],
   ["acond", "En acondicionamiento", (s) => s.stage === "acondicionando"],
-  ["evaluacion", "En evaluación", (s) => s.stage === "recibido" || s.stage === "prueba"],
-  ["informe", "Pendientes de informe", (s) => s.stage !== "entregado" && (s.stage === "reporte" || s.stage === "revision" || ACTIVE_REPORT.includes(s.reportStatus))],
+  ["evaluacion", "En evaluación", (s) => columnOf(s.stage) === 3 && s.stage !== "acondicionando"],
+  ["informe", "Pendientes de informe", (s) => !isDone(s) && (columnOf(s.stage) === 4 || ACTIVE_REPORT.includes(s.reportStatus))],
   ["pago", "Pendientes de pago", (s) => ["pendiente", "parcial", "validacion"].includes(s.paymentStatus)],
-  ["por_vencer", "Por vencer", (s) => s.stage !== "entregado" && dueStatus(s).c === "warn"],
-  ["vencidos", "Vencidos", (s) => s.stage !== "entregado" && dueStatus(s).c === "late"],
-  ["finalizados", "Finalizados", (s) => s.stage === "entregado"],
+  ["por_vencer", "Por vencer", (s) => !isDone(s) && dueStatus(s).c === "warn"],
+  ["vencidos", "Vencidos", (s) => !isDone(s) && dueStatus(s).c === "late"],
+  ["finalizados", "Finalizados", (s) => isDone(s)],
   ["enviados", "Informes enviados", (s) => s.reportStatus === "enviado" || Boolean(s.reportSentAt)],
   ["revisar", "Por revisar", (s) => s.needsReview],
 ];
@@ -65,6 +66,7 @@ const GROUPS = [
   ["consultant", "Responsable"],
   ["test", "Servicio"],
   ["stage", "Etapa"],
+  ["column", "Columna del tablero"],
   ["none", "Sin agrupar"],
 ];
 
@@ -104,11 +106,13 @@ function rows() {
 function groupKey(s) {
   if (ui.groupBy === "quote") return s.quote || "";
   if (ui.groupBy === "stage") return s.stage;
+  if (ui.groupBy === "column") return String(columnOf(s.stage));
   return s[ui.groupBy] || "";
 }
 
 function groupLabel(key) {
   if (ui.groupBy === "stage") return state.catalog.stages.find((x) => x.key === key)?.name ?? key;
+  if (ui.groupBy === "column") return state.catalog.boardColumns.find((c) => String(c.key) === key)?.name ?? key;
   return key || { quote: "Sin cotización", client: "Sin cliente", consultant: "Sin responsable", test: "Sin tipo de ensayo" }[ui.groupBy];
 }
 
@@ -122,35 +126,39 @@ function common(list, key, label) {
   return `${label} <span class="tag t-idle" title="${esc(vals.map((v) => optionsOf(f).find((o) => o.key === v)?.name || "Sin dato").join(", "))}">Mixto (${filled})</span>`;
 }
 
-const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
+/** Cotización de un grupo (por número o por el vínculo de alguno de sus servicios). */
+function groupQuote(list, key) {
+  if (ui.groupBy !== "quote") return null;
+  return state.quotes.find((x) => x.number && x.number === key) ?? quoteById(list.find((s) => s.quoteId)?.quoteId) ?? null;
+}
 
 function groupSummary(list, key) {
-  const done = list.filter((s) => s.stage === "entregado").length;
-  const active = list.filter((s) => s.stage !== "entregado");
-  const due = active.map((s) => s.dueOn).filter(Boolean).sort()[0];
+  const active = list.filter((s) => !isDone(s));
   const late = active.some((s) => dueStatus(s).c === "late");
   const soon = !late && active.some((s) => dueStatus(s).c === "warn");
   const samples = new Set(list.flatMap((s) => String(s.code || "").split(",").map((c) => c.trim()).filter(Boolean)));
   const items = new Set(list.map((s) => s.itemNo || s.id));
   const clients = [...new Set(list.map((s) => s.client).filter(Boolean))];
   const consultants = [...new Set(list.map((s) => s.consultant).filter(Boolean))].join(", ");
-  const q = ui.groupBy === "quote" ? state.quotes.find((x) => x.number && x.number === key) ?? quoteById(list.find((s) => s.quoteId)?.quoteId) : null;
-  const accepted = q ? q.history.find((h) => h.status === "comprada")?.at ?? q.poReceivedAt : null;
-  const next = active.map((s) => s.nextAction).find(Boolean);
-  const p = pct(done, list.length);
+  const q = groupQuote(list, key);
+  const r = quoteRollup(state.catalog, state.settings, q, list, new Map(list.map((s) => [s.id, evaluationsOf(s)])));
+  const accepted = q ? q.acceptedAt ?? q.history.find((h) => h.status === "comprada")?.at ?? q.poReceivedAt : null;
   const tone = late ? "late" : soon ? "pending" : "";
+  const st = (list, k, label) => `<span class="g-st" title="${label}">${tagHtml(list, k, `${label} <span class="nil">–</span>`)}</span>`;
+  const quoteBtn = ui.groupBy !== "quote" || !key ? ""
+    : q ? `<button class="link small" data-open="quote" data-id="${esc(q.id)}">Abrir expediente</button>`
+    : canWrite() ? `<button class="link small" data-new-quote="${esc(key)}" title="Crea la cotización con este número y le vincula estos servicios">Crear expediente</button>` : "";
   return `
     ${clients.length === 1 && ui.groupBy !== "client" ? `<span class="g-client">${esc(clients[0])}</span>` : clients.length > 1 ? `<span class="g-meta">${clients.length} clientes</span>` : ""}
     ${consultants && ui.groupBy !== "consultant" ? `<span class="g-meta" title="Responsable">${esc(consultants)}</span>` : ""}
     <span class="g-meta">${items.size} ${items.size === 1 ? "partida" : "partidas"} · ${samples.size} ${samples.size === 1 ? "muestra" : "muestras"}</span>
     ${accepted ? `<span class="g-meta">Aceptada ${esc(new Date(accepted).toLocaleDateString("es-MX", { day: "numeric", month: "short" }))}</span>` : ""}
-    <span class="g-st" title="Orden de compra">${common(list, "poStatus", "OC")}</span>
-    <span class="g-st" title="Recepción de material">${common(list, "materialStatus", "Material")}</span>
-    <span class="g-st" title="Pago">${common(list, "paymentStatus", "Pago")}</span>
-    <span class="g-prog" title="Avance técnico por partidas: ${done} de ${list.length} entregadas"><span class="pbar"><span data-w="${p}%"></span></span>${p}%</span>
-    ${due ? `<span class="g-meta ${tone ? "tag t-" + tone : ""}" title="Fecha compromiso más próxima">Compromiso ${esc(due.split("-").reverse().join("/"))}</span>` : ""}
-    ${next ? `<span class="g-next" title="Próxima acción">${esc(next)}</span>` : ""}
-    ${q ? `<button class="link small" data-open="quote" data-id="${esc(q.id)}">Abrir cotización</button>` : ""}`;
+    ${st("poStatuses", r.poStatus, "OC")}${st("materialStatuses", r.materialStatus, "Material")}
+    ${st("techStatuses", r.techStatus, "Técnico")}${st("paymentStatuses", r.paymentStatus, "Pago")}
+    <span class="g-prog" title="Avance técnico: ${r.itemsDone} de ${r.total} partidas con la evaluación terminada">${pbarHtml(r.techProgress, "Avance técnico")}</span>
+    ${r.dueOn ? `<span class="g-meta ${tone ? "tag t-" + tone : ""}" title="Fecha compromiso más próxima">Compromiso ${esc(r.dueOn.split("-").reverse().join("/"))}</span>` : ""}
+    ${r.nextAction ? `<span class="g-next" title="Próxima acción">${esc(r.nextAction)}</span>` : ""}
+    ${quoteBtn}`;
 }
 
 // --- Dibujo --------------------------------------------------------------------
@@ -410,8 +418,14 @@ export function bindMasterControls() {
       save(VIEWS_STORE, load(VIEWS_STORE, []).filter((_, i) => i !== Number(vd.dataset.viewDel)));
       return renderPanel();
     }
+    const nq = t.closest("[data-new-quote]");
+    if (nq) {
+      const svc = state.samples.find((x) => x.quote === nq.dataset.newQuote);
+      return openSheet("quote", "", { number: nq.dataset.newQuote, client: svc?.client ?? "" });
+    }
     // Edición en celda (solo con permiso de escritura).
     const cell = t.closest("td[data-cell]");
+    if (cell && canWrite() && fieldOf(cell.dataset.cell)?.type === "computed" && !t.closest("a,button")) return openSheet("sample", cell.parentElement.dataset.row);
     if (cell && canWrite() && !t.closest(".cell-edit") && !t.closest("a,button")) {
       const id = cell.parentElement.dataset.row;
       if (editing && (editing.id !== id || editing.key !== cell.dataset.cell)) commitEdit();

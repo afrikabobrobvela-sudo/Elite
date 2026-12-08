@@ -69,11 +69,11 @@
         <button class="nav-i soon" aria-disabled="true" title="Órdenes de compra: llega en la fase 3"><svg aria-hidden="true"><use href="#i-cart"/></svg><span>Órdenes de compra</span><small>Fase 3</small></button>
         <p class="nav-h">Gestión de laboratorio</p>
         <button class="nav-i" data-nav="servicios" title="Control maestro de servicios"><svg aria-hidden="true"><use href="#i-table"/></svg><span>Control maestro de servicios</span></button>
-        <button class="nav-i soon" aria-disabled="true" title="Muestras y recibos: llega en la fase 2"><svg aria-hidden="true"><use href="#i-flask"/></svg><span>Muestras y recibos</span><small>Fase 2</small></button>
+        <button class="nav-i" data-nav="recibos" title="Muestras y recibos"><svg aria-hidden="true"><use href="#i-flask"/></svg><span>Muestras y recibos</span></button>
         <button class="nav-i" data-nav="muestras" title="Tablero Kanban"><svg aria-hidden="true"><use href="#i-kanban"/></svg><span>Tablero Kanban</span></button>
         <button class="nav-i soon" aria-disabled="true" title="Calendario de ensayos: llega en la fase 4"><svg aria-hidden="true"><use href="#i-cal"/></svg><span>Calendario de ensayos</span><small>Fase 4</small></button>
         <button class="nav-i soon" aria-disabled="true" title="Equipos de laboratorio: llega en la fase 4"><svg aria-hidden="true"><use href="#i-tool"/></svg><span>Equipos de laboratorio</span><small>Fase 4</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Informes de resultados: llega en la fase 2"><svg aria-hidden="true"><use href="#i-report"/></svg><span>Informes de resultados</span><small>Fase 2</small></button>
+        <button class="nav-i" data-nav="informes" title="Informes de resultados"><svg aria-hidden="true"><use href="#i-report"/></svg><span>Informes de resultados</span></button>
         <p class="nav-h">Productividad y análisis</p>
         <button class="nav-i" data-nav="productividad" data-anchor="timeline" title="Registro de tiempos"><svg aria-hidden="true"><use href="#i-clock"/></svg><span>Registro de tiempos</span></button>
         <button class="nav-i" data-nav="productividad" title="Mi productividad"><svg aria-hidden="true"><use href="#i-chart"/></svg><span>Mi productividad</span></button>
@@ -81,8 +81,8 @@
         <button class="nav-i soon" aria-disabled="true" title="Indicadores operativos: llega en la fase 5"><svg aria-hidden="true"><use href="#i-gauge"/></svg><span>Indicadores operativos</span><small>Fase 5</small></button>
         <p class="nav-h">Administración</p>
         <button class="nav-i soon" aria-disabled="true" title="Usuarios y permisos: llega en la fase 6"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>Usuarios y permisos</span><small>Fase 6</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Catálogo de servicios: llega en la fase 2"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span><small>Fase 2</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Catálogo de normas: llega en la fase 2"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Catálogo de normas</span><small>Fase 2</small></button>
+        <button class="nav-i soon" aria-disabled="true" title="Catálogo de servicios: llega en la fase 3"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span><small>Fase 3</small></button>
+        <button class="nav-i soon" aria-disabled="true" title="Catálogo de normas: llega en la fase 3"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Catálogo de normas</span><small>Fase 3</small></button>
         <button class="nav-i" data-nav="config" title="Configuración"><svg aria-hidden="true"><use href="#i-gear"/></svg><span>Configuración</span></button>
         <button class="nav-i" data-nav="importar" title="Importación y exportación"><svg aria-hidden="true"><use href="#i-swap"/></svg><span>Importación y exportación</span></button>
       </nav>
@@ -121,6 +121,9 @@
 
     <div class="banner" id="banner" role="status" hidden></div>
 
+    <section id="view-recibos" class="view" hidden><div id="regRecibos" class="imp"></div></section>
+    <section id="view-informes" class="view" hidden><div id="regInformes" class="imp"></div></section>
+
     <section id="view-servicios" class="view" hidden>
       <div class="quick" id="masterQuick" role="group" aria-label="Vistas rápidas"></div>
       <div class="row between toolbar">
@@ -155,6 +158,7 @@
         </div>
         <p class="note">Se recuerda en este navegador.</p>
       </section>
+      <div id="cfgBusiness" class="imp"></div>
       <section class="panel imp-step"><h3>Respaldos</h3>
         <p class="note">Antes de actualizar la base de datos, <code>configurar.cmd</code> hace un respaldo completo con <code>npm run respaldo</code> y lo guarda en la carpeta <code>respaldos</code> de tu computadora.</p>
       </section>
@@ -173,10 +177,18 @@
           <button data-sfilter="mias">Te toca</button>
           <button data-sfilter="otros">Esperando a otros</button>
         </div>
+        <div class="seg-ctl" role="group" aria-label="Vista del tablero">
+          <button data-kmode="5">5 columnas</button>
+          <button data-kmode="detalle">Detallada por etapa</button>
+        </div>
+        <label class="inline">Agrupar por <select id="kLane" aria-label="Agrupar tablero por">
+          <option value="">Sin agrupar</option><option value="quote">Cotización</option><option value="item">Partida</option>
+          <option value="sample">Muestra</option><option value="person">Responsable</option><option value="test">Tipo de servicio</option>
+        </select></label>
         <button class="primary" id="addSampleBtn" data-editor hidden>Nueva muestra</button>
       </div>
-      <div class="board-scroll"><div class="board" id="sampleBoard"></div></div>
-      <p class="note">Días hábiles: lunes a viernes, sin feriados de ley. Rojo: pasó la fecha compromiso. Ámbar: vence en 2 días hábiles o menos. Flamabilidad: el acondicionamiento dura de 1 a 7 días.</p>
+      <div class="board-scroll"><div class="kanban" id="sampleBoard"></div></div>
+      <p class="note">Arrastra una tarjeta a otra columna (o a una subetapa) para moverla; las reglas de negocio se revisan antes. Días hábiles: lunes a viernes, sin feriados de ley. Rojo: pasó la fecha compromiso. Ámbar: vence en 2 días hábiles o menos. Flamabilidad: el acondicionamiento dura de 1 a 7 días.</p>
     </section>
 
     <section id="view-cotizaciones" class="view" hidden>

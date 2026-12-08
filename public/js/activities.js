@@ -1,7 +1,7 @@
 // Registro de tiempo: barra con cronómetro y panel para capturar o corregir bloques.
 import {
   $, activityMs, activityTypeOf, api, canWrite, deleteBlock, esc, fmtClock, fmtTime, fromLocalInput, mutate, openSheet,
-  quoteById, registerSheet, sampleById, state, toLocalInput,
+  isDone, quoteById, registerSheet, sampleById, state, toLocalInput,
 } from "./core.js";
 
 export const running = () => state.activities.find((a) => !a.endedAt);
@@ -19,7 +19,7 @@ const typeOptions = (selected) =>
 /** Opciones "vincular a": cotizaciones abiertas o compradas y muestras en proceso. */
 function linkOptions(a = {}) {
   const quotes = state.quotes.filter((q) => q.status !== "perdida" || q.id === a.quoteId);
-  const samples = state.samples.filter((s) => s.stage !== "entregado" || s.id === a.sampleId);
+  const samples = state.samples.filter((s) => !isDone(s) || s.id === a.sampleId);
   return `<option value="">Sin vincular</option>
     ${quotes.length ? `<optgroup label="Cotizaciones">${quotes.map((q) => `<option value="q:${esc(q.id)}" ${q.id === a.quoteId ? "selected" : ""}>${esc(q.number || "Sin número")} · ${esc(q.client)}</option>`).join("")}</optgroup>` : ""}
     ${samples.length ? `<optgroup label="Muestras">${samples.map((s) => `<option value="s:${esc(s.id)}" ${s.id === a.sampleId ? "selected" : ""}>${esc(s.code || "Sin número")} · ${esc(s.test)}</option>`).join("")}</optgroup>` : ""}`;

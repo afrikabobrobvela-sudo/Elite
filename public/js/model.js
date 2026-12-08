@@ -245,7 +245,7 @@ export function quoteRollup(cat, settings, quote, services, evalsByService = new
 /**
  * Lo que un servicio muestra de sus muestras e informes vinculados: los ID de muestra, los números de
  * informe, el estado del informe menos avanzado y el envío (si ya se enviaron todos).
- * @param {any} cat @param {{code: string}[]} samples @param {{number: string, status: string, sentAt: string|null}[]} reports
+ * @param {any} cat @param {{code: string}[] | null} samples @param {{number: string, status: string, sentAt: string|null}[] | null} reports
  */
 export function linkedCaches(cat, samples, reports) {
   const out = {};

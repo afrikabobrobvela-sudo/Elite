@@ -85,6 +85,29 @@ describe("muestras físicas vinculadas a servicios", () => {
   });
 });
 
+describe("texto libre en un servicio", () => {
+  it("vincular un informe no borra un ID de muestra escrito como texto libre", async () => {
+    const ed = await login("clave-editor");
+    const s = await service(ed, { quote: "C79.1", code: "ver notas del cliente" });
+    const res = await call(ed, `/samples/${s.id}`, { reportNo: "IR-79.1" }, "PATCH");
+    expect(res.status).toBe(200);
+    const after = (await board(ed)).samples.find((x: Any) => x.id === s.id);
+    expect(after.code).toBe("ver notas del cliente");
+    expect(after.reportNo).toBe("IR-79.1");
+  });
+
+  it("una evaluación con muestra vincula la muestra y actualiza el ID del servicio", async () => {
+    const ed = await login("clave-editor");
+    const s = await service(ed, { quote: "C79.2" });
+    const m = await data(await call(ed, "/lab-samples", { code: "M79.2" }));
+    const res = await call(ed, "/evaluations", { serviceId: s.id, labSampleId: m.id });
+    expect(res.status).toBe(201);
+    const all = await board(ed);
+    expect(all.samples.find((x: Any) => x.id === s.id).code).toBe("M79.2");
+    expect(all.labSamples.find((x: Any) => x.id === m.id).serviceIds).toEqual([s.id]);
+  });
+});
+
 describe("informes", () => {
   it("el número de informe crea el informe; su estado y envío se ven en los servicios", async () => {
     const ed = await login("clave-editor");

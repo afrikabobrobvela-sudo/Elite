@@ -1,5 +1,6 @@
 // Estado compartido, llamadas a la API, formato y panel lateral.
 import { businessDaysBetween } from "/business-days.js";
+import * as model from "./model.js";
 
 export const state = {
   role: null,
@@ -7,6 +8,14 @@ export const state = {
   samples: [],
   quotes: [],
   activities: [],
+  // Fase 2: expediente
+  labSamples: [],
+  specimens: [],
+  evaluations: [],
+  reports: [],
+  comments: [],
+  documents: [],
+  settings: { rules: {}, weights: {} },
   etag: null,
   query: "",
   view: "muestras",
@@ -53,6 +62,25 @@ export async function api(path, { method = "GET", body, headers = {} } = {}) {
   return { status: res.status, headers: res.headers, ...json };
 }
 
+/** Sube un archivo tal cual (cuerpo binario); los datos van en la dirección. */
+export async function apiUpload(path, meta, file) {
+  const query = new URLSearchParams(Object.entries(meta).filter(([, v]) => v !== null && v !== undefined && v !== ""));
+  if (localApi) return localApi(path, { method: "POST", body: { ...Object.fromEntries(query), file }, headers: { upload: "1" } });
+  const res = await fetch(`/api/v1${path}?${query}`, {
+    method: "POST",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+    credentials: "same-origin",
+  });
+  if (res.status === 401) {
+    onUnauthorized();
+    throw new ApiError(401, "unauthenticated", "Inicia sesión");
+  }
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, json.error?.code, json.error?.message || "Error");
+  return { status: res.status, ...json };
+}
+
 let refresher = async () => {};
 export const setRefresher = (fn) => (refresher = fn);
 export const refresh = () => refresher();
@@ -91,6 +119,13 @@ export function showError(e) {
     }
     box.textContent = b.textContent;
   }
+}
+
+/** Aviso informativo arriba (p. ej. una regla en modo "avisar" que se incumplió al mover). */
+export function showNotice(text) {
+  const b = $("banner");
+  b.hidden = false;
+  b.textContent = text;
 }
 
 // --- Formato ----------------------------------------------------------------
@@ -170,15 +205,52 @@ export const stageIdx = (key) => state.catalog.stages.findIndex((s) => s.key ===
  * Etapas por las que pasa una muestra. Si la parte administrativa no es tuya (no es tu cliente),
  * no lleva recibo, VoBo ni maquinado: empieza en "Recibido por consultor".
  */
-export const stagesFor = (m) =>
-  m.adminByMe === false ? state.catalog.stages.filter((s) => s.phase !== "admin" || s.key === m.stage) : state.catalog.stages;
+export const stagesFor = (m) => model.stagesFor(state.catalog, m);
+/** ¿El informe ya se envió? (Informe enviado o Servicio cerrado) */
+export const isDone = (s) => model.isDone(state.catalog, s);
+/** Etapa siguiente sugerida, saltando las que no aplican (p. ej. "Pendiente de pago" si ya se pagó). */
+export const nextStageOf = (s) => model.nextStage(state.catalog, s);
+export const columnOf = (key) => stageOf(key)?.column ?? 1;
+/** Evaluaciones de un servicio. */
+export const evaluationsOf = (s) => state.evaluations.filter((e) => e.serviceId === s.id);
+/** Avances calculados de un servicio (técnico, documental y administrativo) y sus estados. */
+export function progressOf(s) {
+  const st = model.serviceStatus(state.catalog, s);
+  return {
+    techStatus: st.tech,
+    docStatus: st.doc,
+    tech: model.techProgress(state.catalog, state.settings, s, evaluationsOf(s)),
+    doc: model.docProgress(state.catalog, s),
+    admin: model.adminProgress(s),
+  };
+}
+/** Muestras físicas e informes vinculados a un servicio. */
+export const samplesOfService = (s) => state.labSamples.filter((x) => x.serviceIds.includes(s.id));
+export const reportsOfService = (s) => state.reports.filter((x) => x.serviceIds.includes(s.id));
+/** Reglas que se incumplirían al mover el servicio a `to`. */
+export const violations = (s, to) => model.ruleViolations(state.catalog, state.settings, s, to);
+export const blockersOf = (s) => model.upcomingBlockers(state.catalog, state.settings, s);
+/** Nombre legible de un valor de una lista del catálogo ({key, name, tone}). */
+export const optName = (list, key) => state.catalog[list]?.find((o) => o.key === key)?.name ?? key ?? "";
+export const optTone = (list, key) => state.catalog[list]?.find((o) => o.key === key)?.tone ?? "idle";
+/** Etiqueta de color de un estado. */
+export const tagHtml = (list, key, empty = "") =>
+  key ? `<span class="tag t-${optTone(list, key)}">${esc(optName(list, key))}</span>` : empty;
+/** Barra de avance con su porcentaje (o "sin datos"). */
+export const pbarHtml = (p, label = "") =>
+  p === null || p === undefined
+    ? `<span class="nil" title="${esc(label)}">sin datos</span>`
+    : `<span class="prog" title="${esc(label)}"><span class="pbar"><span data-w="${p}%"></span></span><b>${p}%</b></span>`;
 export const quoteStatusOf = (key) => state.catalog.quoteStatuses.find((s) => s.key === key);
 export const activityTypeOf = (key) => state.catalog.activityTypes.find((a) => a.key === key);
 export const groupOf = (key) => state.catalog.activityGroups.find((g) => g.key === key);
 export const quoteById = (id) => state.quotes.find((q) => q.id === id);
 export const sampleById = (id) => state.samples.find((s) => s.id === id);
 
-const WAIT_LABEL = { cliente: "Espera al cliente", taller: "Espera al taller", espera: "Acondicionando", par: "Espera revisión de par", admin: "Otra persona", tester: "Otro consultor" };
+const WAIT_LABEL = {
+  cliente: "Espera al cliente", taller: "Espera al taller", espera: "Acondicionando", par: "Espera revisión de par",
+  firma: "Espera autorización", administracion: "Espera a administración", admin: "Otra persona", tester: "Otro consultor",
+};
 
 /** ¿Avanzar esta muestra depende de Rodrigo ahora mismo? */
 export function isMine(s) {
@@ -188,7 +260,7 @@ export function isMine(s) {
 
 /** Etiqueta de a quién le toca: "Te toca" o de quién se espera. */
 export function turnLabel(s) {
-  if (s.stage === "entregado") return null;
+  if (isDone(s)) return null;
   if (isMine(s)) return { mine: true, t: "Te toca" };
   const owner = stageOf(s.stage)?.owner;
   const t = owner === "tester" && s.consultant ? `Con ${s.consultant}` : WAIT_LABEL[owner] || "En espera";
@@ -310,13 +382,39 @@ export function drawSheet(force = false) {
   if (!force && host.querySelector("form[data-dirty]")) return; // hay cambios a medias: no borrarlos
   const html = drawers[open.kind](open);
   if (html === null) return closeSheet();
-  host.innerHTML = `<div class="scrim" id="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-label="${esc(html.label)}">
-    <div class="row between"><h3>${esc(html.title)}</h3><button id="closeBtn">Cerrar</button></div>
+  const scroll = host.querySelector(".sheet")?.scrollTop ?? 0;
+  const tabs = html.tabs?.length
+    ? `<div class="tabs sheet-tabs" role="tablist">${html.tabs.map((t) => `<button role="tab" data-sheet-tab="${t.key}" aria-selected="${t.key === html.tab}">${esc(t.label)}${t.n ? ` <small>${t.n}</small>` : ""}</button>`).join("")}</div>`
+    : "";
+  const cls = html.wide ? (open.full ? " wide full" : " wide") : "";
+  host.innerHTML = `<div class="scrim" id="scrim"><aside class="sheet${cls}" role="dialog" aria-modal="true" aria-label="${esc(html.label)}">
+    <div class="row between"><h3>${esc(html.title)}</h3><span class="row">${html.wide ? `<button id="fullBtn" aria-pressed="${Boolean(open.full)}">${open.full ? "Vista de panel" : "Vista completa"}</button>` : ""}<button id="closeBtn">Cerrar</button></span></div>
+    ${html.sub ?? ""}${tabs}
     ${html.body}</aside></div>`;
   $("scrim").addEventListener("click", (e) => e.target.id === "scrim" && closeSheet());
   $("closeBtn").onclick = closeSheet;
+  if ($("fullBtn")) $("fullBtn").onclick = () => { open.full = !open.full; drawSheet(true); };
+  applySizes(host);
   html.bind?.();
   restoreDraft();
+  if (!force || open.keepScroll) host.querySelector(".sheet").scrollTop = scroll;
+  open.keepScroll = false;
+}
+
+// Pestañas del panel: antes de cambiar se guarda lo que quedó a medias.
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-sheet-tab]");
+  if (!t || !open) return;
+  flushAutosave();
+  open.tab = t.dataset.sheetTab;
+  drawSheet(true);
+});
+
+/** Redibuja el panel sin perder la posición de lectura (después de guardar algo en él). */
+export function redrawSheet() {
+  if (!open) return;
+  open.keepScroll = true;
+  drawSheet(true);
 }
 
 /** Bloque "Eliminar" con confirmación en dos pasos. */

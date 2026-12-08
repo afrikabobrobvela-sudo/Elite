@@ -87,7 +87,7 @@ export function addBusinessDays(day, n) {
  */
 export function dueStatus(sample, now = new Date()) {
   const due = parseDay(sample.dueOn);
-  if (sample.stage === "entregado") {
+  if (sample.stage === "entregado" || sample.stage === "cerrado") {
     if (!due || !sample.deliveredAt) return { c: "done", t: "Entregado" };
     return startOfDay(sample.deliveredAt) > due ? { c: "late", t: "Entregado tarde" } : { c: "done", t: "A tiempo" };
   }

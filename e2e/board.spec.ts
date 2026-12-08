@@ -39,18 +39,19 @@ test("Rodrigo mueve una muestra y el jefe la ve cambiar sin recargar", async ({ 
 
   await login(jefe, "clave-del-jefe");
   await expect(jefe.getByRole("button", { name: "Nueva muestra" })).toBeHidden();
-  // Una muestra nueva empieza en el recibo de muestra (antes del VoBo del cliente).
-  await expect(jefe.getByRole("region", { name: "Recibo de muestra" }).getByText(code)).toBeVisible();
+  // Una muestra nueva empieza en el recibo de muestra (antes del VoBo del cliente), en "Por iniciar".
+  await expect(jefe.getByRole("region", { name: "Por iniciar" }).locator(".card", { hasText: code })).toBeVisible();
   await expect(jefe.locator("#sampleBoard .card", { hasText: code })).toContainText("Recibo R-1234");
+  await expect(jefe.locator("#sampleBoard .card", { hasText: code })).toContainText("Elaboración de recibo de muestra");
 
   // Rodrigo la pasa a VoBo con una nota.
   await rodrigo.locator("#sampleBoard .card", { hasText: code }).click();
   await rodrigo.getByLabel("Nota del cambio", { exact: true }).fill("VoBo del cliente recibido");
-  await rodrigo.getByRole("button", { name: "Pasar a En VoBo" }).click();
+  await rodrigo.getByRole("button", { name: "Pasar a Pendiente de VoBo del cliente" }).click();
   await expect(rodrigo.getByRole("dialog").getByText("VoBo del cliente recibido")).toBeVisible();
 
   // El jefe lo ve en la siguiente consulta automática (cada 10 s), sin recargar.
-  await expect(jefe.getByRole("region", { name: "En VoBo" }).getByText(code)).toBeVisible({ timeout: 15_000 });
+  await expect(jefe.locator("#sampleBoard .card", { hasText: code })).toContainText("Pendiente de VoBo del cliente", { timeout: 15_000 });
 
   // El jefe abre el detalle: ve el historial pero no puede editar.
   await jefe.locator("#sampleBoard .card", { hasText: code }).click();
@@ -82,6 +83,8 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   await expect(page.getByText("1 partida · 5 pruebas en total")).toBeVisible();
   await page.getByRole("button", { name: "Agregar cotización" }).click();
   await expect(page.getByRole("heading", { name: number })).toBeVisible();
+  // El expediente abre en el Resumen; las partidas están en su pestaña.
+  await page.getByRole("tab", { name: /^Partidas y servicios/ }).click();
   await expect(page.getByText("1 partida · 5 pruebas en total")).toBeVisible();
   await page.getByLabel("Prueba de la partida").fill("FTIR");
   await page.getByLabel("Prueba de la partida").press("Enter");
@@ -89,23 +92,26 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   await page.getByLabel("Cantidad de la partida 2").fill("2");
   await page.getByLabel("Cantidad de la partida 2").blur();
   await expect(page.getByText("2 partidas · 7 pruebas en total")).toBeVisible();
+  await page.getByRole("tab", { name: "Resumen" }).click();
   await page.getByLabel("Elegir estado", { exact: true }).selectOption("comprada");
   await page.getByRole("button", { name: "Mover" }).click();
-  await expect(page.getByRole("dialog").getByText("Estado: Comprada")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Estado comercial: Comprada")).toBeVisible();
+  await page.getByRole("tab", { name: /^Partidas y servicios/ }).click();
 
   // Una prueba que va para otro consultor, escrita a mano (no está en la lista).
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Prueba", { exact: true }).fill("Resistencia a sustancias químicas");
   await dialog.getByLabel("Consultor", { exact: true }).fill("Consultor B");
   await dialog.getByRole("button", { name: "Agregar prueba" }).click();
-  await expect(dialog.getByRole("button", { name: "Resistencia a sustancias químicas" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Resistencia a sustancias químicas" }).click();
+  await expect(dialog.getByRole("button", { name: "Resistencia a sustancias químicas" }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Resistencia a sustancias químicas" }).first().click();
   await expect(page.getByLabel("Reporte prometido para", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cerrar" }).click();
 
   // Y una propia con todos los datos. La tarjeta muestra las partidas.
   await expect(page.locator("#quoteBoard .card", { hasText: number })).toContainText("Flamabilidad Horizontal ×5, FTIR ×2");
   await page.locator("#quoteBoard .card", { hasText: number }).click();
+  await page.getByRole("tab", { name: /^Partidas y servicios/ }).click();
   await page.getByRole("button", { name: "Agregar con todos los datos" }).click();
   await page.getByLabel("Muestra", { exact: true }).fill(`M-${number}`);
   await page.getByLabel("Prueba", { exact: true }).fill("Flamabilidad Horizontal");
@@ -135,16 +141,17 @@ test("cotización con fechas pasadas pide seguimiento a los 15 días", async ({ 
   await page.getByRole("button", { name: "Agregar cotización" }).click();
   await expect(page.getByRole("heading", { name: number })).toBeVisible();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Estado: Enviada al cliente")).toBeVisible();
+  await expect(dialog.getByText("Estado comercial: Enviada al cliente")).toBeVisible();
   await expect(dialog.getByText(/sin seguimiento/)).toBeVisible();
   await expect(page.locator("#remind")).toContainText(number);
 
   // Registrar el seguimiento quita el recordatorio.
   await page.getByRole("button", { name: "Registrar seguimiento" }).click();
-  await expect(dialog.getByText("Estado: En seguimiento")).toBeVisible();
+  await expect(dialog.getByText("Estado comercial: En seguimiento")).toBeVisible();
   await expect(page.locator("#remind")).not.toContainText(number);
 
   // Corregir la fecha del envío desde el historial.
+  await page.getByRole("tab", { name: "Historial" }).click();
   await dialog.getByRole("button", { name: "Corregir fecha de Enviada al cliente" }).click();
   await page.locator("#ev_at").fill(local(19));
   await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
@@ -230,11 +237,11 @@ test("una muestra que no es de tu cliente no pasa por VoBo", async ({ page }, in
   await page.getByLabel(/La parte administrativa/).uncheck();
   const initial = page.getByLabel("Etapa inicial");
   await expect(initial).toHaveValue("recibido");
-  await expect(initial.locator("option", { hasText: "En VoBo" })).toHaveCount(0);
+  await expect(initial.locator("option", { hasText: "VoBo" })).toHaveCount(0);
   await page.getByRole("button", { name: "Agregar muestra", exact: true }).click();
   await expect(page.getByRole("heading", { name: code })).toBeVisible();
-  await expect(page.getByLabel("Elegir etapa").locator("option", { hasText: "En VoBo" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Pasar a Acondicionando" })).toBeVisible();
+  await expect(page.getByLabel("Elegir etapa").locator("option", { hasText: "VoBo" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pasar a Pendiente de acondicionamiento" })).toBeVisible();
 });
 
 /** Cotización ficticia en PDF con el formato del laboratorio (posiciones en puntos, como la original). */
@@ -273,6 +280,7 @@ test("importar partidas desde una cotización en PDF", async ({ page, browser },
   await expect(page.getByText("Flamabilidad horizontal según ISO 3795")).toBeVisible();
   await page.getByRole("button", { name: "Agregar cotización" }).click();
   await expect(page.getByRole("heading", { name: "C26.777" })).toBeVisible();
+  await page.getByRole("tab", { name: /^Partidas y servicios/ }).click();
   await expect(page.getByText("2 partidas · 5 pruebas en total")).toBeVisible();
 });
 
@@ -303,7 +311,7 @@ test("importar el Excel de pendientes, editar en la tabla y reimportar sin dupli
   await expect(table.locator("tr.grp", { hasText: quote })).toContainText("2 partidas");
   const first = table.locator("tr.svc", { hasText: "M99.1" });
   await expect(first).toContainText("Pagado");
-  await expect(first).toContainText("Entregado");
+  await expect(first).toContainText("Informe enviado");
 
   // Editar una celda y verlo en el historial de modificaciones.
   await first.locator('td[data-cell="nextAction"]').click();
@@ -322,4 +330,80 @@ test("importar el Excel de pendientes, editar en la tabla y reimportar sin dupli
   await expect(page.locator("table.prev").getByText("Ya existe")).toHaveCount(2);
   await page.getByRole("button", { name: "Importar 2 servicios" }).click();
   await expect(page.locator("#impReport .kpi").first()).toContainText("0");
+});
+
+test("expediente: partidas a servicios, muestra compartida, informe, documento y Kanban", async ({ page }, info) => {
+  test.skip(info.project.name !== "escritorio", "basta con un navegador");
+  const number = `C-EXP-${Date.now()}`;
+  await login(page, "clave-editor");
+  await nav(page, "Cotizaciones");
+  await page.getByRole("button", { name: "Nueva cotización" }).click();
+  await page.getByLabel("Número de cotización", { exact: true }).fill(number);
+  await page.getByLabel("Cliente", { exact: true }).fill("Cliente expediente");
+  for (const test of ["FTIR", "Densidad"]) {
+    await page.getByLabel("Prueba de la partida").fill(test);
+    await page.getByRole("button", { name: "Agregar partida" }).click();
+  }
+  await page.getByRole("button", { name: "Agregar cotización" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: number })).toBeVisible();
+
+  // Un servicio por partida, de un clic.
+  await dialog.getByRole("tab", { name: /^Partidas y servicios/ }).click();
+  await dialog.getByRole("button", { name: "Crear sus 2 servicios" }).click();
+  await expect(dialog.locator("table.dtable tbody tr")).toHaveCount(2);
+  await expect(dialog.getByRole("tab", { name: /^Partidas y servicios/ })).toContainText("2");
+
+  // Una muestra que se usa en las dos partidas.
+  await dialog.getByRole("tab", { name: /^Muestras y probetas/ }).click();
+  await dialog.getByLabel("Identificación interna").fill(`M-${number}`);
+  await dialog.getByRole("checkbox", { name: /Partida 1/ }).check();
+  await dialog.getByRole("checkbox", { name: /Partida 2/ }).check();
+  await dialog.getByRole("button", { name: "Agregar muestra" }).click();
+  await expect(dialog.locator("details.rec-item", { hasText: `M-${number}` })).toContainText("2 partidas");
+
+  // Un informe que cubre las dos partidas: su número y estado se ven en cada servicio.
+  await dialog.getByRole("tab", { name: /^Informes/ }).click();
+  await dialog.getByLabel("Número de informe").fill(`I-${number}`);
+  await dialog.getByRole("checkbox", { name: /Partida 1/ }).check();
+  await dialog.getByRole("checkbox", { name: /Partida 2/ }).check();
+  await dialog.getByRole("button", { name: "Agregar informe" }).click();
+  await expect(dialog.locator("details.rec-item", { hasText: `I-${number}` })).toContainText("En elaboración");
+
+  // Un documento adjunto que se descarga igual.
+  await dialog.getByRole("tab", { name: /^Documentos/ }).click();
+  await dialog.locator("#docFile").setInputFiles({ name: "recibo.txt", mimeType: "text/plain", buffer: Buffer.from("recibo de prueba") });
+  await dialog.getByLabel("Tipo", { exact: true }).selectOption("recibo");
+  await dialog.getByRole("button", { name: "Subir archivo" }).click();
+  await expect(dialog.getByRole("link", { name: "recibo.txt" })).toBeVisible();
+  const link = dialog.getByRole("link", { name: "recibo.txt" });
+  const download = page.waitForEvent("download");
+  await link.click();
+  expect((await download).suggestedFilename()).toBe("recibo.txt");
+  expect(await (await page.request.get((await link.getAttribute("href"))!)).text()).toBe("recibo de prueba");
+
+  // El historial junta todo.
+  await dialog.getByRole("tab", { name: "Historial" }).click();
+  await dialog.getByLabel("Texto", { exact: true }).fill("El cliente pidió el informe en inglés");
+  await dialog.getByRole("button", { name: "Agregar", exact: true }).click();
+  await expect(dialog.locator("ol.feed")).toContainText("El cliente pidió el informe en inglés");
+  await dialog.getByRole("button", { name: "Incluir modificaciones de campos" }).click();
+  await expect(dialog.locator("ol.feed")).toContainText("ID de muestra");
+  await page.getByRole("button", { name: "Cerrar" }).click();
+
+  // En el Kanban: los dos servicios en "Por iniciar" con su muestra e informe; agrupados por cotización.
+  await nav(page, "Tablero Kanban");
+  await page.getByRole("button", { name: "5 columnas" }).click();
+  await page.getByLabel("Agrupar tablero por").selectOption("quote");
+  await page.locator("#q").fill(number);
+  const cards = page.locator("#sampleBoard .card", { hasText: number });
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText(`M-${number}`);
+  await expect(page.locator("#sampleBoard .lane-h", { hasText: number })).toBeVisible();
+
+  // Arrastrar a "Evaluación" la manda a la primera etapa de esa columna.
+  await cards.first().dragTo(page.getByRole("region", { name: "Evaluación" }));
+  await expect(page.getByRole("region", { name: "Evaluación" }).locator(".card", { hasText: number })).toHaveCount(1);
+  await page.getByLabel("Agrupar tablero por").selectOption("");
+  await page.locator("#q").fill("");
 });

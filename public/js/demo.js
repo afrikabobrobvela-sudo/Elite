@@ -1,6 +1,7 @@
 // Modo demo: datos ficticios generados en el navegador. No toca la base de datos real;
 // los cambios viven en memoria y se pierden al salir o recargar.
 import { addBusinessDays, isBusinessDay, isoDay } from "/business-days.js";
+import { linkedCaches, norm, ruleViolations, splitCodes, stageInfo, stageSideEffects } from "./model.js";
 
 const CLIENTS = [
   "Polímeros Ficticios", "Autopartes Demo", "Empaques Ejemplo", "Moldeados de Prueba",
@@ -85,8 +86,94 @@ function generate(catalog, now) {
   }
   samples.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   samples.forEach((s, i) => (s.code = `MD.${String(100 + i)}`));
-  return { quotes, samples, activities: makeActivities(r, quotes, samples, start, now) };
+  // A veces una misma muestra se usa en dos partidas, y un informe cubre las dos.
+  const byQuote = new Map();
+  for (const s of samples) if (s.quoteId) byQuote.set(s.quoteId, [...(byQuote.get(s.quoteId) ?? []), s]);
+  for (const list of byQuote.values()) {
+    if (list.length < 2 || r() < 0.5) continue;
+    list[1].code = list[0].code;
+    if (list[0].reportNo && list[1].reportNo && r() < 0.6) list[1].reportNo = list[0].reportNo;
+  }
+  const extras = makeExtras(r, catalog, quotes, samples);
+  for (const s of samples) delete s.at;
+  return { quotes, samples, activities: makeActivities(r, quotes, samples, start, now), ...extras };
 }
+
+/** Muestras físicas, informes, evaluaciones y comentarios a partir de los servicios generados. */
+function makeExtras(r, catalog, quotes, samples) {
+  const labSamples = [];
+  const reports = [];
+  const evaluations = [];
+  const comments = [];
+  const byCode = new Map();
+  const byNumber = new Map();
+  const LOCATIONS = ["Anaquel A-1", "Anaquel A-2", "Cámara de acondicionamiento", "Anaquel B-1", ""];
+  for (const s of samples) {
+    let m = byCode.get(s.code);
+    if (!m) {
+      const done = Boolean(s.at("entregado"));
+      m = {
+        ...LAB_DEFAULTS, id: newId(), code: s.code, receipt: s.receipt, quoteId: s.quoteId, quote: s.quote, client: s.client,
+        material: pick3(r, ["PP con talco (demo)", "ABS (demo)", "Tela poliéster (demo)", "PVC (demo)"]), pieces: s.pieces,
+        machining: s.machining, prepStatus: s.at("probetas") ? "lista" : s.at("maquinado") ? "en_preparacion" : "recibida",
+        location: done ? "" : pick3(r, LOCATIONS), disposition: done ? pick3(r, ["resguardo", "devolucion", "scrap"]) : "",
+        source: "Demo", serviceIds: [], createdAt: s.createdAt, updatedAt: s.updatedAt,
+      };
+      byCode.set(s.code, m);
+      labSamples.push(m);
+    }
+    m.serviceIds.push(s.id);
+    if (s.reportNo) {
+      let rep = byNumber.get(s.reportNo);
+      if (!rep) {
+        rep = {
+          ...REPORT_DEFAULTS, id: newId(), number: s.reportNo, quoteId: s.quoteId, status: s.reportStatus, author: s.consultant,
+          reviewer: s.at("revision") ? "Revisor (demo)" : "", sentAt: s.reportSentAt, issuedAt: s.at("autorizacion"), source: "Demo",
+          serviceIds: [], sampleIds: [], createdAt: s.at("reporte") ?? s.createdAt, updatedAt: s.updatedAt,
+          revisions: [["reporte", "elaborando"], ["revision", "revision"], ["autorizacion", "autorizacion"], ["entregado", "enviado"]]
+            .filter(([st]) => s.at(st)).map(([st, status]) => ({ id: ++evSeq, status, note: "", byRole: "editor", at: s.at(st) })),
+        };
+        byNumber.set(s.reportNo, rep);
+        reports.push(rep);
+      }
+      rep.serviceIds.push(s.id);
+      if (!rep.sampleIds.includes(m.id)) rep.sampleIds.push(m.id);
+    }
+    if (s.at("acondicionando")) {
+      evaluations.push({
+        ...EVAL_DEFAULTS, id: newId(), serviceId: s.id, labSampleId: m.id, test: s.test, responsible: s.consultant,
+        conditioningStart: s.at("acondicionando"), conditioningEnd: s.at("prueba"), testStart: s.at("prueba"), testEnd: s.at("reporte"),
+        status: s.at("reporte") ? "terminada" : s.at("prueba") ? "en_prueba" : "acondicionando",
+        createdAt: s.at("acondicionando"), updatedAt: s.updatedAt,
+      });
+    }
+  }
+  for (const q of quotes) {
+    if (q.status !== "comprada" || r() > 0.35) continue;
+    comments.push({ id: newId(), quoteId: q.id, serviceId: null, kind: "comunicacion", text: "El cliente confirmó por correo el envío del material (dato ficticio).", at: q.statusSince, byRole: "editor", createdAt: q.statusSince });
+  }
+  // Las copias del servicio salen de sus vínculos, igual que en el servidor.
+  for (const s of samples) Object.assign(s, linkedCaches(catalog, labSamples.filter((m) => m.serviceIds.includes(s.id)), reports.filter((x) => x.serviceIds.includes(s.id))));
+  return { labSamples, specimens: [], evaluations, reports, comments, documents: [], settings: { rules: {}, weights: {} } };
+}
+
+const LAB_DEFAULTS = {
+  code: "", receipt: "", quoteId: null, quote: "", client: "", partNumber: "", material: "", description: "", pieces: "", specimenSize: "",
+  machining: "", prepStatus: "", location: "", disposition: "", retentionUntil: null, disposedAt: null, notes: "", source: "",
+};
+const REPORT_DEFAULTS = { number: "", quoteId: null, kind: "resultados", status: "", author: "", reviewer: "", authorizer: "", issuedAt: null, sentAt: null, notes: "", source: "" };
+const EVAL_DEFAULTS = {
+  serviceId: null, labSampleId: null, test: "", responsible: "", equipment: "", conditioningStart: null, conditioningEnd: null,
+  testStart: null, testEnd: null, status: "pendiente", observations: "",
+};
+const SPEC_DEFAULTS = { labSampleId: null, serviceId: null, label: "", quantity: null, dimensions: "", status: "", notes: "" };
+const RECORDS = {
+  "lab-samples": { coll: "labSamples", entity: "lab_sample", defaults: LAB_DEFAULTS, name: "Muestra" },
+  specimens: { coll: "specimens", entity: "specimen", defaults: SPEC_DEFAULTS, name: "Probetas" },
+  evaluations: { coll: "evaluations", entity: "evaluation", defaults: EVAL_DEFAULTS, name: "Evaluación" },
+  reports: { coll: "reports", entity: "report", defaults: REPORT_DEFAULTS, name: "Informe" },
+  comments: { coll: "comments", entity: "comment", defaults: { quoteId: null, serviceId: null, kind: "comentario", text: "", at: null }, name: "Comentario" },
+};
 
 /** Campos del Control maestro con su valor vacío, como los guarda el servidor. */
 const SERVICE_DEFAULTS = {
@@ -100,12 +187,16 @@ let reportSeq = 900;
 function makeSample(r, test, q, start, nowMs, adminByMe, itemNo = 1, quantity = 1) {
   const testByMe = r() < 0.8;
   const flame = test === "Flamabilidad Horizontal";
+  const payment = adminByMe ? pick3(r, ["pagado", "pendiente", "credito", "pagado"]) : "";
   const steps = adminByMe
-    ? [["recibo_muestra", 0], ["vobo", Math.floor(r() * 2)], ["maquinado", 1 + Math.floor(r() * 2)], ["probetas", 2 + Math.floor(r() * 3)], ["recibido", Math.floor(r() * 2)]]
+    ? [["material_recibido", 0], ["recibo_muestra", 0], ["vobo", Math.floor(r() * 2)], ["maquinado", 1 + Math.floor(r() * 2)], ["probetas", 2 + Math.floor(r() * 3)], ["recibido", Math.floor(r() * 2)]]
     : [["recibido", 0]];
   // Flamabilidad: de 1 a 7 días; de vez en cuando se pasa para que se vea el aviso.
   const condDays = flame ? (r() < 0.15 ? 8 : 1 + Math.floor(r() * 6)) : 1 + Math.floor(r() * 2);
-  steps.push(["acondicionando", Math.floor(r() * 2)], ["prueba", condDays], ["reporte", 1 + Math.floor(r() * 2)], ["revision", 1 + Math.floor(r() * 2)], ["entregado", 1 + Math.floor(r() * 2)]);
+  steps.push(["acondicionando", Math.floor(r() * 2)], ["prueba", condDays], ["reporte", 1 + Math.floor(r() * 2)], ["revision", 1 + Math.floor(r() * 2)], ["autorizacion", Math.floor(r() * 2)]);
+  if (payment === "pendiente") steps.push(["pendiente_pago", 1 + Math.floor(r() * 2)]);
+  steps.push(["entregado", 1 + Math.floor(r() * 2)]);
+  if (r() < 0.4) steps.push(["cerrado", 1 + Math.floor(r() * 3)]);
   const events = [];
   let t = new Date(start);
   for (const [stage, gap] of steps) {
@@ -133,11 +224,11 @@ function makeSample(r, test, q, start, nowMs, adminByMe, itemNo = 1, quantity = 
     testStart: at("prueba"),
     testEnd: at("reporte"),
     reportNo: reached("reporte") ? `RD.${reportSeq++}` : "",
-    reportStatus: reached("entregado") ? "enviado" : reached("revision") ? "revision" : reached("reporte") ? "elaborando" : "",
+    reportStatus: reached("entregado") ? "enviado" : reached("autorizacion") ? "autorizacion" : reached("revision") ? "revision" : reached("reporte") ? "elaborando" : "",
     reportSentAt: at("entregado"),
     finishedAt: at("entregado"),
     poStatus: adminByMe ? "recibida" : "",
-    paymentStatus: adminByMe ? pick3(r, ["pagado", "pendiente", "credito", "pagado"]) : "",
+    paymentStatus: reached("entregado") && payment === "pendiente" ? "pagado" : payment,
   };
   return {
     ...service,
@@ -147,7 +238,7 @@ function makeSample(r, test, q, start, nowMs, adminByMe, itemNo = 1, quantity = 
     receivedAt, businessDays: receivedAt ? businessDays : null,
     dueOn: receivedAt ? addBusinessDays(isoDay(new Date(receivedAt)), businessDays + (r() < 0.2 ? -3 : 0)) : null,
     conditioningStart: at("acondicionando"), conditioningEnd: at("prueba"),
-    stage: last.stage, stageSince: last.at, deliveredAt: at("entregado"),
+    stage: last.stage, stageSince: last.at, deliveredAt: at("entregado"), at,
     createdAt: history[0].at, updatedAt: last.at, history,
   };
 }
@@ -212,6 +303,7 @@ function importRows(body, now) {
       if (!Object.keys(fill).length) { res.skipped++; res.rows.push({ row: r.row, action: body.updateExisting ? "sin cambios" : "duplicado", sampleId: found.id }); continue; }
       logChanges(found, fill, `importación: ${body.fileName} · ${body.sheet}`, now);
       Object.assign(found, fill);
+      linkFromText([found], now);
       res.updated++;
       res.rows.push({ row: r.row, action: "actualizado", sampleId: found.id });
       continue;
@@ -219,6 +311,7 @@ function importRows(body, now) {
     const s = { ...SERVICE_DEFAULTS, id: newId(), adminByMe: true, testByMe: true, code: "", receipt: "", test: "", standard: "", consultant: "", salesRep: "", receivedAt: null, businessDays: null, dueOn: null, conditioningStart: null, conditioningEnd: null, ...fields, source: `${body.fileName} · ${body.sheet} · fila ${r.row}`, createdAt: now, history: [] };
     changeStage(s, r.stage ?? "recibo_muestra", `Importado de ${body.fileName} (fila ${r.row})`, now);
     db.samples.push(s);
+    linkFromText([s], now);
     byKey.set(k, s);
     res.created++;
     res.rows.push({ row: r.row, action: "creado", sampleId: s.id });
@@ -229,7 +322,9 @@ function importRows(body, now) {
 
 // --- API simulada ----------------------------------------------------------------
 
+let cat = null;
 export function startDemo(catalog, asRole = "editor") {
+  cat = catalog;
   seq = 0;
   evSeq = 0;
   role = asRole;
@@ -254,21 +349,106 @@ const changed = () => version++;
 // Historial de modificaciones en memoria (como change_log en el servidor).
 let changeLog = [];
 let changeSeq = 0;
-function logChanges(s, fields, source, at) {
+function logChanges(s, fields, source, at, entity = "sample", by = role) {
+  const txt = (v) => (v === undefined || v === "" || v === null ? null : Array.isArray(v) ? [...v].sort().join(", ") : String(v));
   for (const [k, v] of Object.entries(fields)) {
-    const old = s[k] === undefined || s[k] === "" ? null : s[k];
-    const neu = v === undefined || v === "" ? null : v;
-    if (String(old) === String(neu)) continue;
-    changeLog.push({ id: ++changeSeq, entity: "sample", entityId: s.id, field: k, oldValue: old === null ? null : String(old), newValue: neu === null ? null : String(neu), byRole: role, source, at });
+    const old = txt(s[k]);
+    const neu = txt(v);
+    if (old === neu) continue;
+    changeLog.push({ id: ++changeSeq, entity, entityId: s.id, field: k, oldValue: old, newValue: neu, byRole: by, source, at });
   }
 }
 const nk = (x) => String(x ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
 const key = (quote, itemNo, code, description) => [nk(quote), nk(itemNo), nk(code) || nk(description).slice(0, 60)].join("|");
 
+/** Las copias del servicio (ID de muestras, informes) salen de sus vínculos, como en el servidor. */
+function refreshCaches(serviceIds, halves, source, at) {
+  for (const id of new Set(serviceIds)) {
+    const s = db.samples.find((x) => x.id === id);
+    if (!s) continue;
+    const want = linkedCaches(
+      cat,
+      halves.includes("samples") ? db.labSamples.filter((m) => m.serviceIds.includes(id)).sort(byText("code")) : null,
+      halves.includes("reports") ? db.reports.filter((r) => r.serviceIds.includes(id)).sort(byText("number")) : null,
+    );
+    logChanges(s, want, source, at);
+    Object.assign(s, want);
+  }
+}
+const byText = (k) => (a, b) => String(a[k]).localeCompare(String(b[k]), "es", { numeric: true });
+
+/** Vincula el servicio con las muestras (o informes) que dice su texto, creando las que falten. */
+function linkByText(s, which, texts, at) {
+  const [coll, k] = which === "samples" ? ["labSamples", "code"] : ["reports", "number"];
+  const ids = texts.map((t) => {
+    const found = db[coll].find((x) => norm(x[k]) === norm(t));
+    if (found) return found.id;
+    const where = [s.quote, s.itemNo && "partida " + s.itemNo].filter(Boolean).join(" · ");
+    const rec = which === "samples"
+      ? { ...LAB_DEFAULTS, id: newId(), code: t, receipt: s.receipt, quoteId: s.quoteId, quote: s.quote, client: s.client, partNumber: s.partNumber, material: s.material, pieces: s.pieces, specimenSize: s.specimenSize, machining: s.machining, source: `ID capturado en el servicio ${where}`, serviceIds: [], createdAt: at, updatedAt: at }
+      : { ...REPORT_DEFAULTS, id: newId(), number: t, quoteId: s.quoteId, status: s.reportStatus || "", sentAt: s.reportSentAt, source: `Número capturado en el servicio ${where}`, serviceIds: [], sampleIds: [], revisions: s.reportStatus ? [{ id: ++evSeq, status: s.reportStatus, note: "Estado tomado del servicio", byRole: "sistema", at }] : [], createdAt: at, updatedAt: at };
+    logChanges({ id: rec.id }, { [k]: t }, which === "samples" ? "creada desde el servicio" : "creado desde el servicio", at, which === "samples" ? "lab_sample" : "report", "sistema");
+    db[coll].push(rec);
+    return rec.id;
+  });
+  for (const x of db[coll]) {
+    const want = ids.includes(x.id);
+    if (want && !x.serviceIds.includes(s.id)) x.serviceIds.push(s.id);
+    if (!want && x.serviceIds.includes(s.id)) x.serviceIds = x.serviceIds.filter((y) => y !== s.id);
+  }
+}
+
+/** Cambios de un servicio: ID de muestra e informe por vínculos, estado del informe en sus informes. */
+function updateService(s, body, source, at) {
+  const rest = { ...body };
+  if (rest.code !== undefined && rest.code !== s.code) {
+    const codes = rest.code ? splitCodes(rest.code) : [];
+    if (codes) {
+      linkByText(s, "samples", codes, at);
+      delete rest.code;
+      refreshCaches([s.id], ["samples"], source, at);
+    }
+  }
+  if (rest.reportNo !== undefined && rest.reportNo !== s.reportNo) {
+    const numbers = rest.reportNo ? splitCodes(rest.reportNo) : [];
+    if (numbers) {
+      linkByText({ ...s, reportStatus: rest.reportStatus ?? s.reportStatus, reportSentAt: rest.reportSentAt !== undefined ? rest.reportSentAt : s.reportSentAt }, "reports", numbers, at);
+      delete rest.reportNo;
+      refreshCaches([s.id], ["reports"], source, at);
+    }
+  }
+  const linked = db.reports.filter((r) => r.serviceIds.includes(s.id));
+  if (linked.length && (rest.reportStatus !== undefined || rest.reportSentAt !== undefined)) {
+    for (const r of linked) {
+      const set = {};
+      if (rest.reportStatus !== undefined && rest.reportStatus !== r.status) set.status = rest.reportStatus;
+      if (rest.reportSentAt !== undefined && rest.reportSentAt !== r.sentAt) set.sentAt = rest.reportSentAt;
+      if (!Object.keys(set).length) continue;
+      logChanges(r, set, source, at, "report");
+      if (set.status !== undefined) r.revisions.push({ id: ++evSeq, status: set.status, note: `Desde el servicio ${s.quote || ""}`.trim(), byRole: role, at });
+      Object.assign(r, set, { updatedAt: at });
+      refreshCaches(r.serviceIds, ["reports"], source, at);
+    }
+    delete rest.reportStatus;
+    delete rest.reportSentAt;
+  }
+  logChanges(s, rest, source, at);
+  Object.assign(s, rest, { updatedAt: at });
+}
+
+/** Cambio de etapa con reglas de negocio y lo que se deriva de él (como moveService en el servidor). */
+function moveService(s, stage, note, at, now) {
+  const blocked = ruleViolations(cat, db.settings, s, stage).filter((v) => v.mode === "block");
+  if (blocked.length) fail(422, blocked.map((v) => v.message).join("; "));
+  const effects = stageSideEffects(cat, s, stage, at);
+  if (Object.keys(effects).length) updateService(s, effects, "cambio de etapa", now);
+  changeStage(s, stage, note, at);
+}
+
 function changeStage(s, stage, note, at) {
   if (stage === "acondicionando" && !s.conditioningStart) s.conditioningStart = at;
   if (s.stage === "acondicionando" && stage !== "acondicionando" && !s.conditioningEnd) s.conditioningEnd = at;
-  Object.assign(s, { stage, stageSince: at, deliveredAt: stage === "entregado" ? at : null, updatedAt: at });
+  Object.assign(s, { stage, stageSince: at, deliveredAt: stage === "entregado" ? at : stage === "cerrado" ? s.deliveredAt : null, updatedAt: at });
   s.history.push(ev({ stage, at, note: note || "" }));
 }
 
@@ -320,16 +500,23 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
   if (kind === "imports" && method === "POST") return ok(importRows(body, now), 201);
   if (kind === "samples" && id === "bulk" && method === "POST") {
     let updated = 0;
+    const blocked = [];
     for (const sid of new Set(body.ids)) {
       const s = db.samples.find((x) => x.id === sid);
       if (!s) continue;
-      logChanges(s, body.fields, `actualización masiva (${body.ids.length})`, now);
-      Object.assign(s, body.fields, { updatedAt: now });
-      if (body.stage && body.stage !== s.stage) changeStage(s, body.stage, "Actualización masiva", now);
+      if (body.fields && Object.keys(body.fields).length) updateService(s, body.fields, `actualización masiva (${body.ids.length})`, now);
+      if (body.stage && body.stage !== s.stage) {
+        try {
+          moveService(s, body.stage, "Actualización masiva", now, now);
+        } catch (e) {
+          blocked.push({ id: s.id, message: e.message });
+          continue;
+        }
+      }
       updated++;
     }
     changed();
-    return ok({ updated });
+    return ok({ updated, blocked });
   }
   if (kind === "samples") {
     if (method === "POST" && !id) {
@@ -338,21 +525,23 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
       const s = { ...SERVICE_DEFAULTS, id: newId(), quoteId: null, adminByMe: true, testByMe: true, conditioningStart: null, conditioningEnd: null, ...fields, createdAt: now, history: [] };
       changeStage(s, stage, note, at);
       db.samples.push(s);
+      linkFromText([s], now);
       changed();
       return ok(clone(s), 201);
     }
     const s = db.samples.find((x) => x.id === id) ?? fail(404, "Muestra no encontrada");
     if (sub === "stage-changes") {
       checkAt(body.at ?? now, s.history.at(-1)?.at);
-      changeStage(s, body.stage, body.note, body.at ?? now);
+      moveService(s, body.stage, body.note, body.at ?? now, now);
     } else if (sub === "events") editEvent(s, Number(subId), body, "stageSince");
-    else if (sub === "changes") return ok(changeLog.filter((c) => c.entityId === s.id).reverse());
-    else if (method === "PATCH") {
-      logChanges(s, body, "edición", now);
-      Object.assign(s, body, { updatedAt: now });
-    } else if (method === "DELETE") {
+    else if (sub === "changes") return ok(changeLog.filter((c) => c.entity === "sample" && c.entityId === s.id).reverse());
+    else if (method === "PATCH") updateService(s, body, "edición", now);
+    else if (method === "DELETE") {
       db.samples = db.samples.filter((x) => x !== s);
       for (const a of db.activities) if (a.sampleId === id) a.sampleId = null;
+      for (const x of [...db.labSamples, ...db.reports]) x.serviceIds = x.serviceIds.filter((y) => y !== id);
+      db.evaluations = db.evaluations.filter((e) => e.serviceId !== id);
+      for (const x of [...db.specimens, ...db.comments, ...db.documents]) if (x.serviceId === id) x.serviceId = null;
       changed();
       return noContent();
     }
@@ -366,18 +555,25 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
       const q = { id: newId(), number: "", client: "", salesRep: "", tests: "", items: [], notes: "", poReceivedAt: null, ...fields, createdAt: now, history: [] };
       changeStatus(q, status, note, at);
       db.quotes.push(q);
+      linkServicesByNumber(q, now);
       changed();
       return ok(clone(q), 201);
     }
     const q = db.quotes.find((x) => x.id === id) ?? fail(404, "Cotización no encontrada");
+    if (sub === "services" && method === "POST") return ok(servicesFromItems(q, body, now), 201);
+    if (sub === "changes") return ok(quoteChanges(q));
     if (sub === "status-changes") {
       checkAt(body.at ?? now, q.history.at(-1)?.at);
       changeStatus(q, body.status, body.note, body.at ?? now);
     } else if (sub === "events") editEvent(q, Number(subId), body, "statusSince");
-    else if (method === "PATCH") Object.assign(q, body, { updatedAt: now });
-    else if (method === "DELETE") {
+    else if (method === "PATCH") {
+      logChanges(q, Object.fromEntries(Object.entries(body).filter(([k]) => k !== "items")), "edición", now, "quote");
+      if (body.items && JSON.stringify(body.items) !== JSON.stringify(q.items)) logChanges(q, { items: `${body.items.length} partidas` }, "edición", now, "quote");
+      Object.assign(q, body, { updatedAt: now });
+      linkServicesByNumber(q, now);
+    } else if (method === "DELETE") {
       db.quotes = db.quotes.filter((x) => x !== q);
-      for (const x of [...db.samples, ...db.activities]) if (x.quoteId === id) x.quoteId = null;
+      for (const x of [...db.samples, ...db.activities, ...db.labSamples, ...db.reports, ...db.comments, ...db.documents]) if (x.quoteId === id) x.quoteId = null;
       changed();
       return noContent();
     }
@@ -404,5 +600,165 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
     changed();
     return ok(clone(a), 201);
   }
+  if (RECORDS[kind]) return records(kind, id, method, body, now);
+  if (kind === "documents") return documents(id, method, body, headers, now);
+  if (kind === "settings" && method === "PUT") {
+    if (id === "weights" && [body.default, ...Object.values(body.byTest ?? {})].some((w) => w && w.prep + w.cond + w.test <= 0)) fail(422, "La ponderación no puede sumar cero");
+    logChanges({ id }, { [id]: JSON.stringify(body) }, "configuración", now, "setting");
+    db.settings[id] = body;
+    changed();
+    return ok(clone(db.settings[id]));
+  }
   fail(404, "Ruta no encontrada");
+}
+
+/** Vincula lo que ya está capturado como texto (al crear un servicio o importar). */
+function linkFromText(list, now) {
+  for (const s of list) {
+    const codes = s.code && !db.labSamples.some((m) => m.serviceIds.includes(s.id)) ? splitCodes(s.code) : null;
+    const numbers = s.reportNo && !db.reports.some((r) => r.serviceIds.includes(s.id)) ? splitCodes(s.reportNo) : null;
+    if (codes?.length) linkByText(s, "samples", codes, now), refreshCaches([s.id], ["samples"], "vinculación", now);
+    if (numbers?.length) linkByText(s, "reports", numbers, now), refreshCaches([s.id], ["reports"], "vinculación", now);
+  }
+}
+
+/** Un servicio por partida que todavía no lo tiene (como el servidor). */
+function servicesFromItems(q, body, now) {
+  const taken = new Set(db.samples.filter((s) => s.quoteId === q.id).map((s) => String(s.itemNo)));
+  const bought = Boolean(q.poReceivedAt) || q.status === "comprada";
+  const created = [];
+  (q.items ?? []).forEach((it, i) => {
+    const no = i + 1;
+    if (taken.has(String(no)) || (body?.items && !body.items.includes(no))) return;
+    const s = {
+      ...SERVICE_DEFAULTS, id: newId(), quoteId: q.id, quote: q.number, client: q.client, salesRep: q.salesRep, itemNo: String(no),
+      quantity: it.quantity, test: it.test, description: it.description ?? "", code: "", receipt: "", standard: "", consultant: "",
+      adminByMe: true, testByMe: true, receivedAt: null, businessDays: null, dueOn: null, conditioningStart: null, conditioningEnd: null,
+      poStatus: bought ? "recibida" : "pendiente", source: `Partida ${no} de la cotización ${q.number}`, createdAt: now, history: [],
+    };
+    changeStage(s, body?.stage ?? (bought ? "pendiente_material" : "pendiente_oc"), `Creado desde la partida ${no}`, now);
+    logChanges(s, { servicio: `Partida ${no}: ${it.test}` }, "partidas de la cotización", now);
+    db.samples.push(s);
+    created.push(s);
+  });
+  changed();
+  return clone(created);
+}
+
+function linkServicesByNumber(q, now) {
+  if (!q.number) return;
+  for (const s of db.samples) {
+    if (s.quoteId || norm(s.quote) !== norm(q.number)) continue;
+    logChanges(s, { quoteId: q.id }, "vinculado a la cotización", now);
+    s.quoteId = q.id;
+  }
+}
+
+/** Todo lo modificado en la cotización y lo que cuelga de ella. */
+function quoteChanges(q) {
+  const ids = new Set([q.id]);
+  const svc = db.samples.filter((s) => s.quoteId === q.id).map((s) => s.id);
+  for (const x of svc) ids.add(x);
+  for (const m of db.labSamples) if (m.quoteId === q.id || m.serviceIds.some((x) => svc.includes(x))) ids.add(m.id);
+  for (const r of db.reports) if (r.quoteId === q.id || r.serviceIds.some((x) => svc.includes(x))) ids.add(r.id);
+  for (const e of db.evaluations) if (svc.includes(e.serviceId)) ids.add(e.id);
+  for (const d of db.documents) if (d.quoteId === q.id || svc.includes(d.serviceId)) ids.add(d.id);
+  for (const c of db.comments) if (c.quoteId === q.id || svc.includes(c.serviceId)) ids.add(c.id);
+  return changeLog.filter((c) => ids.has(c.entityId)).reverse().slice(0, 500);
+}
+
+/** Altas, cambios y bajas de muestras, probetas, evaluaciones, informes y comentarios. */
+function records(kind, id, method, body, now) {
+  const def = RECORDS[kind];
+  const list = db[def.coll];
+  const exists = (coll, ids) => ids.filter(Boolean).every((x) => db[coll].some((y) => y.id === x));
+  const checkRefs = (f) => {
+    if (!exists("samples", [f.serviceId, ...(f.serviceIds ?? [])])) fail(422, "Algún servicio no existe");
+    if (!exists("labSamples", [f.labSampleId, ...(f.sampleIds ?? [])])) fail(422, "Alguna muestra no existe");
+    if (f.quoteId && !exists("quotes", [f.quoteId])) fail(422, "La cotización no existe");
+    if (kind === "comments" && !String(f.text ?? "").trim()) fail(422, "Escribe el comentario");
+  };
+  const halves = kind === "lab-samples" ? ["samples"] : ["reports"];
+  const source = kind === "lab-samples" ? "muestras vinculadas" : "informes vinculados";
+  const evalLink = (e) => {
+    const m = e.labSampleId && db.labSamples.find((x) => x.id === e.labSampleId);
+    if (m && e.serviceId && !m.serviceIds.includes(e.serviceId)) {
+      m.serviceIds.push(e.serviceId);
+      refreshCaches([e.serviceId], ["samples"], "muestras vinculadas", now);
+    }
+  };
+  if (method === "POST" && !id) {
+    checkRefs(body);
+    if (kind === "lab-samples" && body.code && db.labSamples.some((m) => norm(m.code) === norm(body.code))) fail(422, `Ya existe la muestra ${body.code}`);
+    const { revisionNote, ...fields } = body;
+    const rec = { ...def.defaults, ...fields, id: newId(), createdAt: now, updatedAt: now };
+    if (kind === "lab-samples") rec.serviceIds = fields.serviceIds ?? [], rec.source ||= "alta en el expediente";
+    if (kind === "reports") {
+      Object.assign(rec, { serviceIds: fields.serviceIds ?? [], sampleIds: fields.sampleIds ?? [], revisions: [] });
+      if (rec.status === "enviado" && !rec.sentAt) rec.sentAt = now;
+      if (rec.status) rec.revisions.push({ id: ++evSeq, status: rec.status, note: revisionNote ?? "", byRole: role, at: now });
+    }
+    if (kind === "comments") Object.assign(rec, { at: rec.at ?? now, byRole: role });
+    logChanges({ id: rec.id }, Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && v !== "")), "alta", now, def.entity);
+    list.push(rec);
+    if (rec.serviceIds?.length) refreshCaches(rec.serviceIds, halves, source, now);
+    if (kind === "evaluations") evalLink(rec);
+    changed();
+    return ok(clone(rec), 201);
+  }
+  const rec = list.find((x) => x.id === id) ?? fail(404, `${def.name} no encontrada`);
+  if (method === "DELETE") {
+    const snapshot = Object.fromEntries(Object.keys(def.defaults).map((k) => [k, rec[k]]).filter(([, v]) => v !== "" && v !== null));
+    changeLog.push({ id: ++changeSeq, entity: def.entity, entityId: id, field: "eliminado", oldValue: JSON.stringify(snapshot), newValue: null, byRole: role, source: "baja", at: now });
+    db[def.coll] = list.filter((x) => x !== rec);
+    if (kind === "lab-samples") {
+      db.specimens = db.specimens.filter((x) => x.labSampleId !== id);
+      for (const r of db.reports) r.sampleIds = r.sampleIds.filter((x) => x !== id);
+      for (const x of [...db.evaluations, ...db.documents]) if (x.labSampleId === id) x.labSampleId = null;
+    }
+    if (kind === "reports") for (const d of db.documents) if (d.reportId === id) d.reportId = null;
+    if (rec.serviceIds?.length) refreshCaches(rec.serviceIds, halves, source, now);
+    changed();
+    return noContent();
+  }
+  checkRefs(kind === "evaluations" ? { ...body, serviceId: body.serviceId ?? rec.serviceId } : body);
+  if (kind === "lab-samples" && body.code && norm(body.code) !== norm(rec.code) && db.labSamples.some((m) => norm(m.code) === norm(body.code))) fail(422, `Ya existe la muestra ${body.code}`);
+  const { revisionNote, ...fields } = body;
+  if (kind === "reports" && fields.status === "enviado" && rec.status !== "enviado" && !fields.sentAt && !rec.sentAt) fields.sentAt = now;
+  const before = [...(rec.serviceIds ?? [])];
+  logChanges(rec, fields, "edición", now, def.entity);
+  if (kind === "reports" && fields.status !== undefined && fields.status !== rec.status) rec.revisions.push({ id: ++evSeq, status: fields.status, note: revisionNote ?? "", byRole: role, at: now });
+  Object.assign(rec, fields, kind === "comments" ? {} : { updatedAt: now });
+  if (kind === "lab-samples" || kind === "reports") refreshCaches([...before, ...(rec.serviceIds ?? [])], halves, source, now);
+  if (kind === "evaluations") evalLink(rec);
+  changed();
+  return ok(clone(rec));
+}
+
+/** Documentos: en el demo el archivo se guarda en el navegador (se pierde al salir). */
+function documents(id, method, body, headers, now) {
+  if (method === "POST") {
+    const upload = headers.upload === "1";
+    const t = { quoteId: body.quoteId || null, serviceId: body.serviceId || null, labSampleId: body.labSampleId || null, reportId: body.reportId || null };
+    if (!t.quoteId && !t.serviceId && !t.labSampleId && !t.reportId) fail(422, "Indica a qué se adjunta el documento");
+    if (upload && body.file.size > cat.maxDocumentBytes) fail(413, "El archivo pasa de 10 MB");
+    if (!upload && !/^https?:\/\//.test(body.url ?? "")) fail(422, "El enlace debe empezar con https://");
+    const doc = {
+      id: newId(), ...t, category: body.category || "otro", name: body.name, note: body.note ?? "", byRole: role, createdAt: now,
+      mime: upload ? body.file.type || "application/octet-stream" : "", size: upload ? body.file.size : 0, url: upload ? "" : body.url,
+      blob: upload ? body.file : null,
+    };
+    logChanges({ id: doc.id }, { documento: doc.name }, "alta", now, "document");
+    db.documents.push(doc);
+    changed();
+    return ok(clone(doc), 201);
+  }
+  const doc = db.documents.find((x) => x.id === id) ?? fail(404, "Documento no encontrado");
+  if (method === "DELETE") {
+    changeLog.push({ id: ++changeSeq, entity: "document", entityId: id, field: "documento", oldValue: doc.name, newValue: null, byRole: role, source: "baja", at: now });
+    db.documents = db.documents.filter((x) => x !== doc);
+    changed();
+    return noContent();
+  }
+  return ok(clone(doc));
 }

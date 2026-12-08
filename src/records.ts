@@ -234,22 +234,28 @@ async function loadLinkState(DB: DB): Promise<LinkState> {
 const byCode = (a: { code?: string; number?: string }, b: { code?: string; number?: string }) =>
   String(a.code ?? a.number ?? "").localeCompare(String(b.code ?? b.number ?? ""), "es", { numeric: true });
 
-/** Lo que el servicio debe mostrar de sus vínculos (ID de muestras, informes y su estado). */
-function cachesFor(st: LinkState, serviceId: string) {
-  const samples = [...(st.sampleLinks.get(serviceId) ?? [])].map((id) => st.samples.get(id)!).filter(Boolean).sort(byCode);
-  const reports = [...(st.reportLinks.get(serviceId) ?? [])].map((id) => st.reports.get(id)!).filter(Boolean).sort(byCode);
+/** Qué copia recalcular: la de las muestras (ID), la de los informes (número, estado y envío) o ambas. */
+export type CacheHalf = "samples" | "reports";
+
+/**
+ * Lo que el servicio debe mostrar de sus vínculos (ID de muestras, informes y su estado). Solo se
+ * recalcula la mitad que cambió, para no borrar un texto libre (p. ej. "ver notas") en la otra.
+ */
+function cachesFor(st: LinkState, serviceId: string, halves: CacheHalf[]) {
+  const samples = halves.includes("samples") ? [...(st.sampleLinks.get(serviceId) ?? [])].map((id) => st.samples.get(id)!).filter(Boolean).sort(byCode) : null;
+  const reports = halves.includes("reports") ? [...(st.reportLinks.get(serviceId) ?? [])].map((id) => st.reports.get(id)!).filter(Boolean).sort(byCode) : null;
   return model.linkedCaches(CATALOG, samples, reports) as Partial<SampleFields>;
 }
 
 /** Actualiza las copias de los servicios tocados y anota las diferencias en su historial. */
-async function cacheStatements(DB: DB, st: LinkState, serviceIds: Iterable<string>, now: string, origin: ChangeOrigin): Promise<Stmt[]> {
+async function cacheStatements(DB: DB, st: LinkState, serviceIds: Iterable<string>, now: string, origin: ChangeOrigin, halves: CacheHalf[]): Promise<Stmt[]> {
   const ids = [...new Set(serviceIds)];
   const stmts: Stmt[] = [];
   for (const chunk of inChunks(ids, 90)) {
     const rows = await DB.prepare(`SELECT * FROM samples WHERE id IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all<Row>();
     for (const r of rows.results) {
       const current = await toSampleLite(r);
-      const want = cachesFor(st, current.id);
+      const want = cachesFor(st, current.id, halves);
       const diffs = db.diffFields(current, want);
       if (!diffs.length) continue;
       const fields = Object.fromEntries(diffs.map((d) => [d.field, (want as Record<string, unknown>)[d.field]]));
@@ -334,19 +340,23 @@ export async function linkFromText(DB: DB, serviceIds: string[] | null, now: str
     ? (await Promise.all(inChunks(serviceIds, 90).map((c) => DB.prepare(`SELECT * FROM samples WHERE id IN (${c.map(() => "?").join(",")})`).bind(...c).all<Row>()))).flatMap((r) => r.results)
     : (await DB.prepare("SELECT * FROM samples").all<Row>()).results;
   const stmts: Stmt[] = [];
-  const touched: string[] = [];
+  const bySamples: string[] = [];
+  const byReports: string[] = [];
   for (const r of rows) {
     const s = db.sampleFromRow(r);
     const codes = !st.sampleLinks.get(s.id)?.size && s.code ? model.splitCodes(s.code) : null;
     const reports = !st.reportLinks.get(s.id)?.size && s.reportNo ? model.splitCodes(s.reportNo) : null;
-    if (codes?.length) linkByText(st, s, "samples", codes, now, stmts, DB);
-    if (reports?.length) linkByText(st, s, "reports", reports, now, stmts, DB);
-    if (codes?.length || reports?.length) touched.push(s.id);
+    if (codes?.length) linkByText(st, s, "samples", codes, now, stmts, DB), bySamples.push(s.id);
+    if (reports?.length) linkByText(st, s, "reports", reports, now, stmts, DB), byReports.push(s.id);
   }
   if (!stmts.length) return 0;
   await runBatches(DB, stmts);
-  await runBatches(DB, [...(await cacheStatements(DB, st, touched, now, origin)), db.bumpVersion(DB)]);
-  return touched.length;
+  await runBatches(DB, [
+    ...(await cacheStatements(DB, st, bySamples, now, origin, ["samples"])),
+    ...(await cacheStatements(DB, st, byReports, now, origin, ["reports"])),
+    db.bumpVersion(DB),
+  ]);
+  return new Set([...bySamples, ...byReports]).size;
 }
 
 /** Una vez por base: vincula lo que ya estaba capturado como texto antes de la Fase 2. */
@@ -376,12 +386,13 @@ export async function updateService(DB: DB, current: Sample, fields: SampleField
   const rest: SampleFields = { ...fields };
   const st = await loadLinkState(DB);
   const stmts: Stmt[] = [];
-  const touched = new Set<string>();
+  const touched = new Set<string>(); // servicios cuya copia de informes cambia
+  let samplesTouched = false;
   if (rest.code !== undefined && rest.code !== current.code) {
     const codes = rest.code ? model.splitCodes(rest.code) : [];
     if (codes) {
       linkByText(st, current, "samples", codes, now, stmts, DB);
-      touched.add(current.id);
+      samplesTouched = true;
       delete rest.code;
     }
   }
@@ -409,9 +420,13 @@ export async function updateService(DB: DB, current: Sample, fields: SampleField
     delete rest.reportSentAt;
   }
   if (Object.keys(rest).length) await db.updateSample(DB, current.id, rest, now, current, origin);
-  if (stmts.length || touched.size) {
+  if (stmts.length || touched.size || samplesTouched) {
     await runBatches(DB, stmts);
-    await runBatches(DB, [...(await cacheStatements(DB, st, touched, now, origin)), db.bumpVersion(DB)]);
+    await runBatches(DB, [
+      ...(samplesTouched ? await cacheStatements(DB, st, [current.id], now, origin, ["samples"]) : []),
+      ...(await cacheStatements(DB, st, touched, now, origin, ["reports"])),
+      db.bumpVersion(DB),
+    ]);
   }
 }
 
@@ -500,7 +515,9 @@ export async function updateRecord(DB: DB, kind: RecordKind, id: string, fields:
   const t = TABLES[kind];
   const current = (await getRecord(DB, kind, id)) as Record<string, unknown> | null;
   if (!current) throw new NotFound();
-  await checkRefs(DB, kind, fields);
+  // Una evaluación que cambia de muestra la vincula con su servicio aunque el servicio no venga en el cambio.
+  const refs = kind === "evaluations" && fields.labSampleId ? { ...fields, serviceId: fields.serviceId ?? current.serviceId } : fields;
+  await checkRefs(DB, kind, refs);
   const f = { ...fields };
   if (kind === "reports" && f.status === "enviado" && current.status !== "enviado" && !f.sentAt && !current.sentAt) f.sentAt = now;
   if (kind === "lab-samples" && f.code && model.norm(f.code as string) !== model.norm(current.code as string)) {
@@ -525,12 +542,18 @@ export async function updateRecord(DB: DB, kind: RecordKind, id: string, fields:
   }
   await runBatches(DB, stmts);
   const affected = new Set<string>((current.serviceIds as string[]) ?? []);
-  await setLinks(DB, kind, id, f, now, origin, affected, diffs.some((d) => ["code", "number", "status", "sentAt"].includes(d.field)));
+  await setLinks(DB, kind, id, kind === "evaluations" ? refs : f, now, origin, affected, diffs.some((d) => ["code", "number", "status", "sentAt"].includes(d.field)));
   await DB.batch([db.bumpVersion(DB)]);
 }
 
 /** Vínculos de una muestra o un informe con servicios (y muestras), y las copias en esos servicios. */
 async function setLinks(DB: DB, kind: RecordKind, id: string, f: Record<string, unknown>, now: string, origin: ChangeOrigin, affected = new Set<string>(), refresh = false) {
+  if (kind === "evaluations" && f.labSampleId && f.serviceId) {
+    // checkRefs pudo vincular la muestra con el servicio: su ID de muestra cambia.
+    const st = await loadLinkState(DB);
+    await runBatches(DB, await cacheStatements(DB, st, [f.serviceId as string], now, { ...origin, source: "muestras vinculadas" }, ["samples"]));
+    return;
+  }
   if (kind !== "lab-samples" && kind !== "reports") return;
   const stmts: Stmt[] = [];
   const serviceIds = f.serviceIds as string[] | undefined;
@@ -551,7 +574,7 @@ async function setLinks(DB: DB, kind: RecordKind, id: string, f: Record<string, 
   const st = await loadLinkState(DB);
   if (refresh) for (const [sid, set] of kind === "lab-samples" ? st.sampleLinks : st.reportLinks) if (set.has(id)) affected.add(sid);
   const source = kind === "lab-samples" ? "muestras vinculadas" : "informes vinculados";
-  await runBatches(DB, await cacheStatements(DB, st, affected, now, { ...origin, source }));
+  await runBatches(DB, await cacheStatements(DB, st, affected, now, { ...origin, source }, [kind === "lab-samples" ? "samples" : "reports"]));
 }
 
 export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: string, origin: ChangeOrigin) {
@@ -584,7 +607,7 @@ export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: st
   const affected = (current.serviceIds as string[]) ?? [];
   if (affected.length) {
     const st = await loadLinkState(DB);
-    await runBatches(DB, await cacheStatements(DB, st, affected, now, { ...origin, source: kind === "lab-samples" ? "muestras vinculadas" : "informes vinculados" }));
+    await runBatches(DB, await cacheStatements(DB, st, affected, now, { ...origin, source: kind === "lab-samples" ? "muestras vinculadas" : "informes vinculados" }, [kind === "lab-samples" ? "samples" : "reports"]));
   }
   await DB.batch([db.bumpVersion(DB)]);
 }
