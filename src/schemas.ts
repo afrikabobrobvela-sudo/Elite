@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   ACTIVITY_TYPE_KEYS, COMMENT_KINDS, DISPOSITIONS, DOCUMENT_CATEGORIES, EVALUATION_STATUSES, MACHINING_KEYS, MATERIAL_KEYS,
   PAYMENT_KEYS, PO_KEYS, PREP_STATUSES, QUOTE_STATUS_KEYS, COMMERCIAL_STAGE_KEYS, PURCHASE_ORDER_STATUSES, BILLING_KINDS, RECEIPT_KEYS, REPORT_KEYS, REPORT_KINDS, RULE_MODES, RULES,
-  SPECIMEN_STATUSES, STAGE_KEYS,
+  SPECIMEN_STATUSES, STAGE_KEYS, SCHEDULE_KINDS, SCHEDULE_STATUSES, EQUIPMENT_STATUSES, TASK_PRIORITIES, TASK_STATUSES, WAITING_ON, ALERT_RULES,
 } from "./catalog";
 
 const text = (max: number) => z.string().trim().max(max);
@@ -324,6 +324,89 @@ export const billingFields = z.object({
   notes: text(1000).optional(),
 });
 
+
+// --- Planificación (Fase 4) -------------------------------------------------------------------------
+
+const hours = z.number().min(0).max(100000).nullable();
+
+export const equipmentFields = z.object({
+  code: text(60).optional(),
+  name: text(200).min(1, "Falta el nombre del equipo").optional(),
+  kind: text(100).optional(),
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
+  location: text(200).optional(),
+  responsible: text(100).optional(),
+  status: z.enum(keysOf(EQUIPMENT_STATUSES)).optional(),
+  calibratedOn: isoDay.nullable().optional(),
+  nextCalibrationOn: isoDay.nullable().optional(),
+  maintainedOn: isoDay.nullable().optional(),
+  nextMaintenanceOn: isoDay.nullable().optional(),
+  notes: text(2000).optional(),
+});
+
+export const scheduleFields = z.object({
+  kind: z.enum(keysOf(SCHEDULE_KINDS)).optional(),
+  title: text(200).optional(),
+  serviceId: id.nullable().optional(),
+  quoteId: id.nullable().optional(),
+  labSampleId: id.nullable().optional(),
+  equipmentId: id.nullable().optional(),
+  responsible: text(100).optional(),
+  startsAt: isoDateTime.optional(),
+  endsAt: isoDateTime.optional(),
+  continuous: z.boolean().optional(),
+  effortMinutes: z.number().int().min(0).max(100000).nullable().optional(),
+  slots: z.number().int().min(1).max(10000).nullable().optional(),
+  conditions: text(200).optional(),
+  dependsOn: id.nullable().optional(),
+  status: z.enum(keysOf(SCHEDULE_STATUSES)).optional(),
+  notes: text(2000).optional(),
+});
+
+export const taskFields = z.object({
+  title: text(300).min(1, "Escribe la tarea").optional(),
+  priority: z.enum(keysOf(TASK_PRIORITIES)).optional(),
+  responsible: text(100).optional(),
+  waitingOn: z.enum(keysOf(WAITING_ON)).optional(),
+  dueOn: isoDay.nullable().optional(),
+  remindOn: isoDay.nullable().optional(),
+  status: z.enum(keysOf(TASK_STATUSES)).optional(),
+  quoteId: id.nullable().optional(),
+  serviceId: id.nullable().optional(),
+  alertKey: text(200).nullable().optional(),
+  notes: text(2000).optional(),
+});
+
+export const standardFields = z.object({
+  code: text(100).min(1, "Falta la clave de la norma").optional(),
+  version: text(40).optional(),
+  title: text(300).optional(),
+  scope: text(2000).optional(),
+  active: z.boolean().optional(),
+  notes: text(2000).optional(),
+});
+
+export const serviceCatalogFields = z.object({
+  name: text(200).min(1, "Falta el nombre del servicio").optional(),
+  standardId: id.nullable().optional(),
+  equipmentKind: text(100).optional(),
+  conditioningHours: hours.optional(),
+  conditioningMaxHours: hours.optional(),
+  testHours: hours.optional(),
+  effortHours: hours.optional(),
+  businessDays: z.number().int().min(0).max(365).nullable().optional(),
+  price: money.optional(),
+  currency: text(10).optional(),
+  active: z.boolean().optional(),
+  notes: text(2000).optional(),
+});
+
+/** Posponer o descartar una alerta. */
+export const alertState = z.object({
+  status: z.enum(["pospuesta", "descartada"]),
+  until: isoDay.nullable().optional(),
+}).refine((v) => v.status !== "pospuesta" || v.until, { message: "Indica hasta qué día se pospone" });
+
 const nonEmpty = <T extends z.ZodObject>(schema: T) =>
   schema.refine((v) => Object.keys(v).length > 0, { message: "No hay campos para actualizar" });
 
@@ -338,6 +421,11 @@ export const records = {
   contacts: { create: contactFields.extend({ clientId: id, name: text(200).min(1, "Falta el nombre") }), update: nonEmpty(contactFields) },
   "purchase-orders": { create: purchaseOrderFields, update: nonEmpty(purchaseOrderFields) },
   billing: { create: billingFields.extend({ kind: z.enum(keysOf(BILLING_KINDS)) }), update: nonEmpty(billingFields) },
+  equipment: { create: equipmentFields.extend({ name: text(200).min(1, "Falta el nombre del equipo") }), update: nonEmpty(equipmentFields) },
+  schedule: { create: scheduleFields.extend({ kind: z.enum(keysOf(SCHEDULE_KINDS)), startsAt: isoDateTime, endsAt: isoDateTime }), update: nonEmpty(scheduleFields) },
+  tasks: { create: taskFields.extend({ title: text(300).min(1, "Escribe la tarea") }), update: nonEmpty(taskFields) },
+  standards: { create: standardFields.extend({ code: text(100).min(1, "Falta la clave de la norma") }), update: nonEmpty(standardFields) },
+  "service-catalog": { create: serviceCatalogFields.extend({ name: text(200).min(1, "Falta el nombre del servicio") }), update: nonEmpty(serviceCatalogFields) },
 } as const;
 export type RecordKind = keyof typeof records;
 
@@ -365,6 +453,13 @@ const weights = z.object({ prep: z.number().min(0).max(100), cond: z.number().mi
 export const settingsSchemas = {
   rules: z.partialRecord(z.enum(keysOf(RULES)), z.enum(RULE_MODES)),
   weights: z.object({ default: weights.optional(), byTest: z.record(text(200), weights).optional() }),
+  calendar: z.object({
+    workdays: z.array(z.number().int().min(0).max(6)).max(7),
+    start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora inválida (HH:MM)"),
+    end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Hora inválida (HH:MM)"),
+    closures: z.array(z.object({ from: isoDay, to: isoDay, name: text(100) }).refine((c) => c.from <= c.to, { message: "El cierre termina antes de empezar" })).max(200),
+  }).refine((c) => c.start < c.end, { message: "La jornada termina antes de empezar" }),
+  alerts: z.partialRecord(z.enum(keysOf(ALERT_RULES)), z.object({ on: z.boolean().optional(), days: z.number().int().min(0).max(365).optional(), hours: z.number().int().min(0).max(10000).optional() })),
 } as const;
 
 /** Crear los servicios de las partidas de una cotización. */

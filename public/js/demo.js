@@ -251,7 +251,26 @@ const EVAL_DEFAULTS = {
   testStart: null, testEnd: null, status: "pendiente", observations: "",
 };
 const SPEC_DEFAULTS = { labSampleId: null, serviceId: null, label: "", quantity: null, dimensions: "", status: "", notes: "" };
+const EQUIP_DEFAULTS = {
+  code: "", name: "", kind: "", capacity: null, location: "", responsible: "", status: "operativo", calibratedOn: null, nextCalibrationOn: null,
+  maintainedOn: null, nextMaintenanceOn: null, notes: "",
+};
+const SCHED_DEFAULTS = {
+  kind: "otra", title: "", serviceId: null, quoteId: null, labSampleId: null, equipmentId: null, responsible: "", startsAt: null, endsAt: null,
+  continuous: false, effortMinutes: null, slots: null, conditions: "", dependsOn: null, status: "programada", notes: "",
+};
+const TASK_DEFAULTS = { title: "", priority: "media", responsible: "", waitingOn: "yo", dueOn: null, remindOn: null, status: "abierta", quoteId: null, serviceId: null, alertKey: null, notes: "", doneAt: null };
+const STD_DEFAULTS = { code: "", version: "", title: "", scope: "", active: true, notes: "" };
+const CATSVC_DEFAULTS = {
+  name: "", standardId: null, equipmentKind: "", conditioningHours: null, conditioningMaxHours: null, testHours: null, effortHours: null,
+  businessDays: null, price: null, currency: "", active: true, notes: "",
+};
 const RECORDS = {
+  equipment: { coll: "equipment", entity: "equipment", defaults: EQUIP_DEFAULTS, name: "Equipo" },
+  schedule: { coll: "schedule", entity: "schedule", defaults: SCHED_DEFAULTS, name: "Actividad programada" },
+  tasks: { coll: "tasks", entity: "task", defaults: TASK_DEFAULTS, name: "Tarea" },
+  standards: { coll: "standards", entity: "standard", defaults: STD_DEFAULTS, name: "Norma" },
+  "service-catalog": { coll: "serviceCatalog", entity: "service_catalog", defaults: CATSVC_DEFAULTS, name: "Servicio del catálogo" },
   "lab-samples": { coll: "labSamples", entity: "lab_sample", defaults: LAB_DEFAULTS, name: "Muestra" },
   specimens: { coll: "specimens", entity: "specimen", defaults: SPEC_DEFAULTS, name: "Probetas" },
   evaluations: { coll: "evaluations", entity: "evaluation", defaults: EVAL_DEFAULTS, name: "Evaluación" },
@@ -417,6 +436,7 @@ export function startDemo(catalog, asRole = "editor") {
   evSeq = 0;
   role = asRole;
   db = generate(catalog, new Date());
+  Object.assign(db, generatePlanning(catalog, db, new Date()));
   // Las cotizaciones aceptadas que esperan su OC ya tienen sus servicios (como al aceptarlas).
   for (const q of db.quotes) if (q.stage === "aceptada" || q.stage === "pendiente_oc") servicesFromItems(q, {}, q.statusSince);
   syncClients(new Date().toISOString());
@@ -424,6 +444,61 @@ export function startDemo(catalog, asRole = "editor") {
   version++;
 }
 export const stopDemo = () => (db = null);
+
+/** Equipos, actividades programadas, tareas y catálogos ficticios para el demo. */
+function generatePlanning(catalog, data, now) {
+  const r = rng(20261209);
+  const at = (h) => new Date(Math.round((now.getTime() + h * 36e5) / 9e5) * 9e5).toISOString();
+  const day = (n) => isoDay(new Date(now.getTime() + n * 864e5));
+  const stamp = now.toISOString();
+  const eq = (code, name, kind, capacity, extra = {}) => ({ ...EQUIP_DEFAULTS, id: newId(), code, name, kind, capacity, location: "Laboratorio (demo)", responsible: "Rodrigo", createdAt: stamp, updatedAt: stamp, ...extra });
+  const equipment = [
+    eq("EQ-01", "Cámara de flamabilidad (demo)", "Cámara de flamabilidad", 1, { calibratedOn: day(-340), nextCalibrationOn: day(25) }),
+    eq("EQ-02", "Cámara de acondicionamiento 23 °C / 50 % HR (demo)", "Cámara climática", 6, { calibratedOn: day(-120), nextCalibrationOn: day(245) }),
+    eq("EQ-03", "Horno de envejecimiento (demo)", "Horno", 4, { calibratedOn: day(-380), nextCalibrationOn: day(-15), nextMaintenanceOn: day(10) }),
+    eq("EQ-04", "Máquina universal (demo)", "Máquina universal", 1, { calibratedOn: day(-60), nextCalibrationOn: day(305) }),
+    eq("EQ-05", "Cámara climática de ciclos (demo)", "Cámara climática", 3, { status: "mantenimiento", nextMaintenanceOn: day(3) }),
+  ];
+  const standards = Object.entries(STANDARDS).map(([test, code]) => ({ ...STD_DEFAULTS, id: newId(), code, title: `${test} (dato de ejemplo)`, createdAt: stamp, updatedAt: stamp }));
+  const stdOf = (test) => standards.find((x) => x.code === STANDARDS[test])?.id ?? null;
+  const serviceCatalog = catalog.tests.map((name) => ({
+    ...CATSVC_DEFAULTS, id: newId(), name, standardId: stdOf(name), createdAt: stamp, updatedAt: stamp,
+    ...(name === "Flamabilidad Horizontal" ? { conditioningHours: 24, conditioningMaxHours: 168, testHours: 2, effortHours: 1.5, businessDays: 5, equipmentKind: "Cámara de flamabilidad" } : {}),
+    ...(name === "PV1200" ? { testHours: 240, effortHours: 3, businessDays: 15, equipmentKind: "Cámara climática" } : {}),
+  }));
+  const schedule = [];
+  const add = (x) => (schedule.push({ ...SCHED_DEFAULTS, id: newId(), createdAt: stamp, updatedAt: stamp, ...x }), schedule.at(-1));
+  const open = data.samples.filter((s) => !stageInfo(catalog, s.stage)?.done && s.testByMe);
+  const pick = (stages) => open.filter((s) => stages.includes(s.stage));
+  for (const s of pick(["acondicionando", "acond_terminado", "pendiente_ensayo", "recibido", "pendiente_acond"]).slice(0, 7)) {
+    const start = s.conditioningStart ?? at(-20 + Math.floor(r() * 40));
+    const hours = [24, 48, 72][Math.floor(r() * 3)];
+    const cond = add({ kind: "acondicionamiento", serviceId: s.id, quoteId: s.quoteId ?? null, equipmentId: equipment[1].id, responsible: s.consultant || "Rodrigo", startsAt: start, endsAt: new Date(Date.parse(start) + hours * 36e5).toISOString(), continuous: true, conditions: "23 °C / 50 % HR", status: Date.parse(start) < now.getTime() ? "en_curso" : "programada" });
+    const tStart = new Date(Date.parse(cond.endsAt) + (2 + Math.floor(r() * 20)) * 36e5).toISOString();
+    const eqTest = s.test === "Flamabilidad Horizontal" ? equipment[0] : equipment[3];
+    const test = add({ kind: "ensayo", serviceId: s.id, quoteId: s.quoteId ?? null, equipmentId: eqTest.id, responsible: s.consultant || "Rodrigo", startsAt: tStart, endsAt: new Date(Date.parse(tStart) + 2 * 36e5).toISOString(), effortMinutes: 90, dependsOn: cond.id });
+    const rStart = new Date(Date.parse(test.endsAt) + 20 * 36e5).toISOString();
+    add({ kind: "informe", serviceId: s.id, quoteId: s.quoteId ?? null, responsible: s.consultant || "Rodrigo", startsAt: rStart, endsAt: new Date(Date.parse(rStart) + 3 * 36e5).toISOString(), effortMinutes: 120, dependsOn: test.id });
+  }
+  // Una exposición larga en el horno y un ciclo en una cámara en mantenimiento (para ver las alertas).
+  const oven = pick(["prueba", "pendiente_ensayo"])[0] ?? open[0];
+  if (oven) add({ kind: "exposicion", title: "Exposición a 80 °C", serviceId: oven.id, quoteId: oven.quoteId ?? null, equipmentId: equipment[2].id, responsible: "Rodrigo", startsAt: at(-30), endsAt: at(210), continuous: true, conditions: "80 °C", status: "en_curso" });
+  const cyc = open[1];
+  if (cyc) add({ kind: "ciclo", title: "Ciclo climático", serviceId: cyc.id, quoteId: cyc.quoteId ?? null, equipmentId: equipment[4].id, responsible: "Rodrigo", startsAt: at(30), endsAt: at(102), continuous: true, slots: 1 });
+  // Dos piezas que no caben juntas en la cámara de flamabilidad (sobrecupo de ejemplo).
+  const a = add({ kind: "ensayo", title: "Ensayo extra", equipmentId: equipment[0].id, responsible: "Consultor B", startsAt: at(50), endsAt: at(53) });
+  add({ kind: "ensayo", title: "Ensayo urgente", equipmentId: equipment[0].id, responsible: "Rodrigo", startsAt: at(51), endsAt: at(52), notes: "Se cruza con otro ensayo (dato ficticio)." });
+  void a;
+  const task = (x) => ({ ...TASK_DEFAULTS, id: newId(), createdAt: stamp, updatedAt: stamp, ...x });
+  const tasks = [
+    task({ title: "Revisar alcance de la norma PV 1200 (demo)", priority: "alta", responsible: "Rodrigo", dueOn: day(2) }),
+    task({ title: "Pedir al taller las probetas de impacto (demo)", priority: "media", responsible: "Rodrigo", waitingOn: "taller", dueOn: day(4) }),
+    task({ title: "Confirmar con el cliente el VoBo (demo)", priority: "media", responsible: "Rodrigo", waitingOn: "cliente", dueOn: day(-1) }),
+    task({ title: "Actualizar la bitácora del horno (demo)", priority: "baja", responsible: "Consultor B", remindOn: day(0) }),
+    task({ title: "Enviar factura pendiente (demo)", priority: "media", responsible: "Rodrigo", waitingOn: "administracion", status: "hecha", doneAt: at(-48) }),
+  ];
+  return { equipment, schedule, tasks, standards, serviceCatalog, alertStates: [] };
+}
 export const demoActive = () => db !== null;
 export const setDemoRole = (r) => (role = r);
 
@@ -774,6 +849,17 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
     changed();
     return ok(clone(a), 201);
   }
+  if (kind === "alert-states" && id) {
+    const key = decodeURIComponent(id);
+    db.alertStates = db.alertStates.filter((x) => x.key !== key);
+    if (method === "PUT") {
+      if (body.status === "pospuesta" && !body.until) fail(422, "Indica hasta cuándo se pospone");
+      db.alertStates.push({ key, status: body.status, until: body.until ?? null, byRole: role, updatedAt: now });
+    }
+    logChanges({ id: key }, { alerta: method === "PUT" ? body.status : "restaurada" }, "alertas", now, "alert");
+    changed();
+    return method === "PUT" ? ok({ key, ...body }) : noContent();
+  }
   if (RECORDS[kind]) return records(kind, id, method, body, now);
   if (kind === "documents") return documents(id, method, body, headers, now);
   if (kind === "settings" && method === "PUT") {
@@ -810,6 +896,10 @@ function servicesFromItems(q, body, now) {
       adminByMe: true, testByMe: true, receivedAt: null, businessDays: null, dueOn: null, conditioningStart: null, conditioningEnd: null,
       poStatus: bought ? "recibida" : "pendiente", source: `Partida ${no} de la cotización ${q.number}`, createdAt: now, history: [],
     };
+    const c = (db.serviceCatalog ?? []).find((x) => norm(x.name) === norm(it.test));
+    const std = c && db.standards.find((x) => x.id === c.standardId);
+    if (std) Object.assign(s, { standard: std.code, standardVersion: std.version });
+    if (c?.businessDays) s.businessDays = c.businessDays;
     changeStage(s, body?.stage ?? (bought ? "pendiente_material" : "pendiente_oc"), `Creado desde la partida ${no}`, now);
     logChanges(s, { servicio: `Partida ${no}: ${it.test}` }, "partidas de la cotización", now);
     db.samples.push(s);
@@ -839,6 +929,52 @@ function quoteChanges(q) {
   for (const d of db.documents) if (d.quoteId === q.id || svc.includes(d.serviceId)) ids.add(d.id);
   for (const c of db.comments) if (c.quoteId === q.id || svc.includes(c.serviceId)) ids.add(c.id);
   return changeLog.filter((c) => ids.has(c.entityId)).reverse().slice(0, 500);
+}
+
+/** Mismas validaciones de planificación que el servidor (src/planning.ts). */
+function planChecks(kind, f, cur, now) {
+  if (kind === "schedule") {
+    if (!cur) {
+      if (!f.kind || !f.startsAt || !f.endsAt) fail(422, "Faltan el tipo de actividad, el inicio o el fin");
+      if (f.continuous === undefined) f.continuous = Boolean(cat.scheduleKinds.find((k) => k.key === f.kind)?.continuous);
+    }
+    const x = { ...(cur ?? {}), ...f };
+    if (Date.parse(x.endsAt) <= Date.parse(x.startsAt)) fail(422, "La actividad termina antes de empezar");
+    if (f.serviceId) {
+      const s = db.samples.find((y) => y.id === f.serviceId) ?? fail(422, "El servicio no existe");
+      if (f.quoteId === undefined && s.quoteId) f.quoteId = s.quoteId;
+      if (!x.responsible && s.consultant) f.responsible = s.consultant;
+    }
+    if (f.equipmentId && !db.equipment.some((e) => e.id === f.equipmentId)) fail(422, "El equipo no existe");
+    if (x.dependsOn) {
+      if (cur && x.dependsOn === cur.id) fail(422, "Una actividad no puede depender de sí misma");
+      const byId = new Map(db.schedule.map((y) => [y.id, y]));
+      const dep = byId.get(x.dependsOn) ?? fail(422, "La actividad de la que depende no existe");
+      for (let p = dep, n = 0; p && n < 100; p = byId.get(p.dependsOn), n++) if (cur && p.dependsOn === cur.id) fail(422, "Las dependencias formarían un ciclo");
+      if (Date.parse(x.startsAt) < Date.parse(dep.endsAt)) fail(422, `No puede empezar antes de que termine «${dep.title || cat.scheduleKinds.find((k) => k.key === dep.kind)?.name || dep.kind}» (${dep.endsAt.slice(0, 16).replace("T", " ")} UTC)`);
+    }
+  }
+  if (kind === "tasks") {
+    if (!cur && !String(f.title ?? "").trim()) fail(422, "Escribe la tarea");
+    if (f.alertKey && db.tasks.some((t) => t.alertKey === f.alertKey && t.id !== cur?.id)) fail(422, "Ya hay una tarea para esta alerta");
+    if (f.status !== undefined) f.doneAt = f.status === "hecha" ? now : null;
+  }
+  if (kind === "equipment") {
+    if (!cur && !String(f.name ?? "").trim()) fail(422, "Falta el nombre del equipo");
+    if (f.code && db.equipment.some((e) => e.id !== cur?.id && norm(e.code) === norm(f.code))) fail(422, `Ya existe un equipo con la identificación ${f.code}`);
+  }
+  if (kind === "standards") {
+    const x = { ...(cur ?? {}), ...f };
+    if (!x.code) fail(422, "Falta la clave de la norma");
+    if (db.standards.some((y) => y.id !== cur?.id && norm(y.code + " " + y.version) === norm(x.code + " " + (x.version ?? "")))) fail(422, `Ya existe la norma ${x.code} ${x.version ?? ""}`.trim());
+  }
+  if (kind === "service-catalog") {
+    const x = { ...(cur ?? {}), ...f };
+    if (!x.name) fail(422, "Falta el nombre del servicio");
+    if (db.serviceCatalog.some((y) => y.id !== cur?.id && norm(y.name) === norm(x.name))) fail(422, `Ya existe ${x.name} en el catálogo`);
+    if (f.standardId && !db.standards.some((y) => y.id === f.standardId)) fail(422, "La norma no existe");
+  }
+  return f;
 }
 
 /** Altas, cambios y bajas de muestras, probetas, evaluaciones, informes y comentarios. */
@@ -879,6 +1015,7 @@ function records(kind, id, method, body, now) {
   };
   if (method === "POST" && !id) {
     checkRefs(body);
+    body = planChecks(kind, { ...body }, null, now);
     if (kind === "lab-samples" && body.code && db.labSamples.some((m) => norm(m.code) === norm(body.code))) fail(422, `Ya existe la muestra ${body.code}`);
     const { revisionNote, ...fields } = body;
     if (kind === "clients") assertName(fields.name);
@@ -908,6 +1045,8 @@ function records(kind, id, method, body, now) {
     const used = [db.quotes, db.samples, db.contacts, db.purchaseOrders, db.billing, db.comments].some((l) => l.some((x) => x.clientId === id));
     if (used) fail(422, "El cliente tiene cotizaciones, servicios, contactos u otros registros; no se puede quitar");
   }
+  if (method === "DELETE" && kind === "equipment" && db.schedule.some((x) => x.equipmentId === id)) fail(422, "El equipo tiene actividades programadas; márcalo como «Dado de baja» en lugar de quitarlo");
+  if (method === "DELETE" && kind === "standards" && db.serviceCatalog.some((x) => x.standardId === id)) fail(422, "La norma está en el catálogo de servicios; márcala como inactiva en lugar de quitarla");
   if (method === "DELETE") {
     const snapshot = Object.fromEntries(Object.keys(def.defaults).map((k) => [k, rec[k]]).filter(([, v]) => v !== "" && v !== null));
     changeLog.push({ id: ++changeSeq, entity: def.entity, entityId: id, field: "eliminado", oldValue: JSON.stringify(snapshot), newValue: null, byRole: role, source: "baja", at: now });
@@ -918,6 +1057,8 @@ function records(kind, id, method, body, now) {
       for (const x of [...db.evaluations, ...db.documents]) if (x.labSampleId === id) x.labSampleId = null;
     }
     if (kind === "reports") for (const d of db.documents) if (d.reportId === id) d.reportId = null;
+    if (kind === "schedule") for (const x of db.schedule) if (x.dependsOn === id) x.dependsOn = null;
+    if (kind === "lab-samples") for (const x of db.schedule) if (x.labSampleId === id) x.labSampleId = null;
     if (kind === "contacts") for (const q of db.quotes) if (q.contactId === id) q.contactId = null;
     if (kind === "clients") for (const x of [...db.documents, ...db.labSamples]) if (x.clientId === id) x.clientId = null;
     if (kind === "purchase-orders") {
@@ -929,6 +1070,7 @@ function records(kind, id, method, body, now) {
     return noContent();
   }
   checkRefs(kind === "evaluations" ? { ...body, serviceId: body.serviceId ?? rec.serviceId } : body);
+  body = planChecks(kind, { ...body }, rec, now);
   if (kind === "lab-samples" && body.code && norm(body.code) !== norm(rec.code) && db.labSamples.some((m) => norm(m.code) === norm(body.code))) fail(422, `Ya existe la muestra ${body.code}`);
   const { revisionNote, ...fields } = body;
   if (kind === "reports" && fields.status === "enviado" && rec.status !== "enviado" && !fields.sentAt && !rec.sentAt) fields.sentAt = now;

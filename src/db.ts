@@ -696,6 +696,8 @@ export async function deleteSample(db: D1Database, id: string): Promise<boolean>
     db.prepare("UPDATE specimens SET service_id = NULL WHERE service_id = ?").bind(id),
     db.prepare("UPDATE comments SET service_id = NULL WHERE service_id = ?").bind(id),
     db.prepare("UPDATE documents SET service_id = NULL WHERE service_id = ?").bind(id),
+    db.prepare("UPDATE schedule SET service_id = NULL WHERE service_id = ?").bind(id),
+    db.prepare("UPDATE tasks SET service_id = NULL WHERE service_id = ?").bind(id),
     bumpVersion(db),
   ]);
   return changed(result);
@@ -797,6 +799,8 @@ export async function deleteQuote(db: D1Database, id: string): Promise<boolean> 
     db.prepare("UPDATE documents SET quote_id = NULL WHERE quote_id = ?").bind(id),
     db.prepare("UPDATE purchase_orders SET quote_id = NULL WHERE quote_id = ?").bind(id),
     db.prepare("UPDATE billing SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE schedule SET quote_id = NULL WHERE quote_id = ?").bind(id),
+    db.prepare("UPDATE tasks SET quote_id = NULL WHERE quote_id = ?").bind(id),
     bumpVersion(db),
   ]);
   return changed(result);

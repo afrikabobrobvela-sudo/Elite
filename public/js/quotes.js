@@ -27,7 +27,7 @@ export function followUpDue(q, now = Date.now()) {
   }
   if (!last) return null;
   const days = Math.floor((now - Date.parse(last)) / 864e5);
-  return days >= state.catalog.followUpDays ? days : null;
+  return days >= (state.settings?.alerts?.cot_sin_respuesta?.days ?? state.catalog.followUpDays) ? days : null;
 }
 
 export const quotesDue = () => state.quotes.filter((q) => followUpDue(q) !== null);

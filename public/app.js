@@ -11,10 +11,11 @@ import "./js/expediente.js";
 import { bindSettingsControls, renderSettings } from "./js/settings.js";
 import { renderRegistry } from "./js/registry.js";
 import { renderCommercial } from "./js/commercial.js";
+import { applyCalendar, renderPlanning } from "./js/planning.js";
 import { bindSampleControls, renderSamples } from "./js/samples.js";
 
 const POLL_MS = 10_000;
-const VIEWS = ["servicios", "muestras", "cotizaciones", "recibos", "informes", "productividad", "importar", "config", "clientes", "comercial", "ordenes", "indicadores"];
+const VIEWS = ["servicios", "muestras", "cotizaciones", "recibos", "informes", "productividad", "importar", "config", "clientes", "comercial", "ordenes", "indicadores", "actividades", "notificaciones", "calendario", "equipos", "catservicios", "catnormas"];
 const TITLES = {
   servicios: "Control maestro de servicios",
   muestras: "Tablero Kanban",
@@ -28,6 +29,12 @@ const TITLES = {
   comercial: "Seguimiento comercial",
   ordenes: "Órdenes de compra",
   indicadores: "Indicadores comerciales",
+  actividades: "Mis actividades",
+  notificaciones: "Notificaciones",
+  calendario: "Calendario de ensayos",
+  equipos: "Equipos de laboratorio",
+  catservicios: "Catálogo de servicios",
+  catnormas: "Catálogo de normas",
 };
 state.view = "servicios";
 
@@ -60,7 +67,7 @@ function renderReminder() {
   box.hidden = !due.length;
   if (!due.length) return void (box.innerHTML = "");
   const names = due.slice(0, 4).map((q) => q.number || q.client || "sin número").join(", ") + (due.length > 4 ? "…" : "");
-  const n = state.catalog.followUpDays;
+  const n = state.settings?.alerts?.cot_sin_respuesta?.days ?? state.catalog.followUpDays;
   box.innerHTML = `<span><b>${due.length === 1 ? "1 cotización pide" : `${due.length} cotizaciones piden`} seguimiento (${n} días o más sin contacto, o su fecha programada ya llegó)</b><span class="names">: ${esc(names)}</span></span>
     <button id="remindBtn">Ver seguimiento comercial</button>`;
   $("remindBtn").onclick = () => selectView("comercial");
@@ -68,6 +75,7 @@ function renderReminder() {
 
 function render() {
   if (!state.catalog) return;
+  applyCalendar();
   renderReminder();
   renderActivityBar();
   for (const v of VIEWS) $("view-" + v).hidden = state.view !== v;
@@ -84,6 +92,7 @@ function render() {
   if (state.view === "config") renderSettings();
   if (state.view === "recibos" || state.view === "informes") renderRegistry(state.view);
   renderCommercial(state.view);
+  renderPlanning(state.view);
 }
 
 function setLive(s) {
@@ -236,18 +245,20 @@ function searchResults(q) {
   const svc = state.samples.filter((s) => hit(SEARCH_KEYS.map((k) => s[k]))).slice(0, 8);
   const quotes = state.quotes.filter((x) => hit([x.number, x.client, x.salesRep, x.notes, x.poNumber])).slice(0, 4);
   const clients = state.clients.filter((c) => hit([c.name, c.tradeName, c.taxId, c.email])).slice(0, 3);
-  return { svc, quotes, clients };
+  const equipment = state.equipment.filter((e) => hit([e.name, e.code, e.kind, e.location])).slice(0, 3);
+  return { svc, quotes, clients, equipment };
 }
 function renderSearch() {
   const box = $("qResults");
   const q = state.query;
   if (!q || q.length < 2) return void (box.hidden = true);
-  const { svc, quotes, clients } = searchResults(q);
+  const { svc, quotes, clients, equipment } = searchResults(q);
   const f = Object.fromEntries(serviceFields().map((x) => [x.key, x]));
-  box.innerHTML = (svc.length || quotes.length || clients.length)
+  box.innerHTML = (svc.length || quotes.length || clients.length || equipment.length)
     ? `${clients.map((c) => `<button role="option" data-open="client" data-id="${esc(c.id)}"><b>${esc(c.name)}</b> <span>${esc(c.tradeName || "")}</span><small>Cliente</small></button>`).join("")}
        ${quotes.map((x) => `<button role="option" data-open="quote" data-id="${esc(x.id)}"><b>${esc(x.number || "Sin número")}</b> <span>${esc(x.client)}</span><small>Cotización</small></button>`).join("")}
        ${svc.map((s) => `<button role="option" data-open="sample" data-id="${esc(s.id)}"><b>${esc([s.quote, s.itemNo && "P" + s.itemNo, s.code].filter(Boolean).join(" · ") || "Servicio")}</b> <span>${esc(s.client)} · ${esc((s.description || s.test || "").slice(0, 60))}</span><small>${esc(fieldText(f.stage, s))}</small></button>`).join("")}
+       ${equipment.map((e) => `<button role="option" data-open="equipment" data-id="${esc(e.id)}"><b>${esc(e.name)}</b> <span>${esc(e.code || "")}</span><small>Equipo</small></button>`).join("")}
        <button class="all" data-nav-go="servicios">Ver todos los resultados en el Control maestro</button>`
     : '<p class="note">Sin resultados.</p>';
   box.hidden = false;

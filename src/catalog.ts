@@ -391,6 +391,104 @@ export const DEFAULT_RULE_MODE: RuleMode = "warn";
  */
 export const DEFAULT_WEIGHTS = { prep: 25, cond: 25, test: 50 } as const;
 
+
+// --- Planificación (Fase 4) ----------------------------------------------------------------------
+
+/**
+ * Actividades que se programan en el calendario. `continuous`: de fábrica corre sola (acondicionamiento,
+ * exposición, ciclo) — ocupa el equipo pero no es tiempo del consultor, y no se detiene en días inhábiles.
+ * `stages`: etapas del servicio a las que corresponde (para sugerir la actividad).
+ */
+export const SCHEDULE_KINDS = [
+  { key: "recepcion", name: "Recepción de muestras", continuous: false, tone: "idle" },
+  { key: "maquinado", name: "Maquinado", continuous: false, tone: "progress" },
+  { key: "acondicionamiento", name: "Acondicionamiento", continuous: true, tone: "pending" },
+  { key: "ensayo", name: "Ensayo", continuous: false, tone: "progress" },
+  { key: "exposicion", name: "Exposición térmica", continuous: true, tone: "pending" },
+  { key: "ciclo", name: "Ciclo climático", continuous: true, tone: "pending" },
+  { key: "retiro", name: "Retiro de muestras", continuous: false, tone: "idle" },
+  { key: "informe", name: "Elaboración de informe", continuous: false, tone: "progress" },
+  { key: "revision", name: "Revisión de informe", continuous: false, tone: "review" },
+  { key: "otra", name: "Otra actividad", continuous: false, tone: "idle" },
+] as const;
+
+export const SCHEDULE_STATUSES = [
+  { key: "programada", name: "Programada", tone: "idle" },
+  { key: "en_curso", name: "En curso", tone: "progress" },
+  { key: "terminada", name: "Terminada", tone: "done" },
+  { key: "cancelada", name: "Cancelada", tone: "idle" },
+] as const;
+
+/** Duraciones típicas de acondicionamiento y exposición, en horas (botones rápidos al programar). */
+export const DURATION_PRESETS = [24, 48, 72, 240] as const;
+
+export const EQUIPMENT_STATUSES = [
+  { key: "operativo", name: "Operativo", tone: "done" },
+  { key: "mantenimiento", name: "En mantenimiento", tone: "blocked" },
+  { key: "fuera_servicio", name: "Fuera de servicio", tone: "late" },
+  { key: "baja", name: "Dado de baja", tone: "idle" },
+] as const;
+
+export const TASK_PRIORITIES = [
+  { key: "alta", name: "Alta", tone: "late" },
+  { key: "media", name: "Media", tone: "pending" },
+  { key: "baja", name: "Baja", tone: "idle" },
+] as const;
+
+export const TASK_STATUSES = [
+  { key: "abierta", name: "Abierta", tone: "progress" },
+  { key: "hecha", name: "Hecha", tone: "done" },
+  { key: "descartada", name: "Descartada", tone: "idle" },
+] as const;
+
+/** De quién depende una tarea o alerta. */
+export const WAITING_ON = [
+  { key: "yo", name: "Me toca", tone: "progress" },
+  { key: "cliente", name: "Espera al cliente", tone: "pending" },
+  { key: "taller", name: "Espera al taller", tone: "pending" },
+  { key: "administracion", name: "Espera a administración", tone: "pending" },
+  { key: "otro_consultor", name: "Espera a otro consultor", tone: "pending" },
+  { key: "otro", name: "Espera a alguien más", tone: "pending" },
+] as const;
+
+/**
+ * Alertas. Se calculan de los datos cada vez (no se guardan), así que una misma condición nunca
+ * genera dos alertas. `days` / `hours`: umbral de fábrica, configurable en Configuración.
+ */
+export const ALERT_RULES = [
+  { key: "cot_sin_respuesta", name: "Cotización enviada sin respuesta", group: "comercial", priority: "media", days: 15 },
+  { key: "cot_por_vencer", name: "Cotización próxima a vencer", group: "comercial", priority: "media", days: 3 },
+  { key: "cot_sin_oc", name: "Cotización aceptada sin orden de compra", group: "comercial", priority: "media", days: 5 },
+  { key: "oc_sin_material", name: "Orden de compra recibida sin material", group: "operativa", priority: "media", days: 5 },
+  { key: "recibo_sin_aprobar", name: "Recibo de muestra pendiente de aprobación", group: "operativa", priority: "media", days: 2 },
+  { key: "probetas_listas", name: "Probetas listas pendientes de recoger", group: "operativa", priority: "media", days: 1 },
+  { key: "acond_por_terminar", name: "Acondicionamiento próximo a finalizar", group: "operativa", priority: "alta", hours: 24 },
+  { key: "ensayo_por_iniciar", name: "Ensayo pendiente de iniciar", group: "operativa", priority: "media", days: 1 },
+  { key: "exposicion_por_terminar", name: "Exposición o ciclo próximo a finalizar", group: "operativa", priority: "alta", hours: 24 },
+  { key: "informe_por_elaborar", name: "Informe pendiente de elaboración", group: "documental", priority: "media", days: 1 },
+  { key: "informe_por_revisar", name: "Informe pendiente de revisión", group: "documental", priority: "media", days: 1 },
+  { key: "informe_sin_pago", name: "Informe terminado pendiente de pago", group: "administrativa", priority: "media", days: 0 },
+  { key: "servicio_por_vencer", name: "Servicio próximo a vencer", group: "operativa", priority: "alta", days: 2 },
+  { key: "servicio_vencido", name: "Servicio vencido", group: "operativa", priority: "alta", days: 0 },
+  { key: "resguardo_por_cumplir", name: "Muestra próxima a cumplir su resguardo", group: "operativa", priority: "baja", days: 7 },
+  { key: "scrap_pendiente", name: "Scrap o devolución pendiente", group: "operativa", priority: "baja", days: 0 },
+  { key: "plan_fuera_de_plazo", name: "Planificación que rebasa la fecha compromiso", group: "planificacion", priority: "alta", days: 0 },
+  { key: "dependencia_rota", name: "Actividad programada antes de que termine la anterior", group: "planificacion", priority: "alta", days: 0 },
+  { key: "equipo_sobrecupo", name: "Equipo con más muestras de las que caben", group: "planificacion", priority: "alta", days: 0 },
+  { key: "equipo_no_disponible", name: "Actividad en un equipo fuera de servicio", group: "planificacion", priority: "alta", days: 0 },
+  { key: "calibracion", name: "Calibración vencida o próxima", group: "equipos", priority: "media", days: 30 },
+  { key: "mantenimiento", name: "Mantenimiento vencido o próximo", group: "equipos", priority: "baja", days: 15 },
+  { key: "tarea_recordatorio", name: "Recordatorio de tarea", group: "tareas", priority: "media", days: 0 },
+  { key: "tarea_vencida", name: "Tarea vencida", group: "tareas", priority: "alta", days: 0 },
+] as const;
+export type AlertRuleKey = (typeof ALERT_RULES)[number]["key"];
+
+/**
+ * Calendario del laboratorio (configurable): días y horario de trabajo y cierres (vacaciones,
+ * inventario…). Los días de descanso obligatorio de la LFT siempre cuentan como inhábiles.
+ */
+export const DEFAULT_CALENDAR = { workdays: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", closures: [] as { from: string; to: string; name: string }[] };
+
 /** Todo el catálogo, como lo recibe la página (GET /api/v1/catalog) y lo usan las reglas del servidor. */
 export const CATALOG = {
   stages: STAGES,
@@ -427,4 +525,13 @@ export const CATALOG = {
   ruleModes: RULE_MODES,
   defaultRuleMode: DEFAULT_RULE_MODE,
   defaultWeights: DEFAULT_WEIGHTS,
+  scheduleKinds: SCHEDULE_KINDS,
+  scheduleStatuses: SCHEDULE_STATUSES,
+  durationPresets: DURATION_PRESETS,
+  equipmentStatuses: EQUIPMENT_STATUSES,
+  taskPriorities: TASK_PRIORITIES,
+  taskStatuses: TASK_STATUSES,
+  waitingOn: WAITING_ON,
+  alertRules: ALERT_RULES,
+  defaultCalendar: DEFAULT_CALENDAR,
 };

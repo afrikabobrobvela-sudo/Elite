@@ -37,12 +37,27 @@ export function holidays(year) {
 }
 
 const cache = new Map();
+// Calendario del laboratorio (Configuración): días de trabajo y cierres (vacaciones, inventario…).
+let workdays = new Set([1, 2, 3, 4, 5]);
+let closures = [];
+
+/** Aplica el calendario configurado. Sin datos, lunes a viernes y sin cierres. */
+export function configureCalendar(cfg) {
+  workdays = new Set(cfg?.workdays?.length ? cfg.workdays : [1, 2, 3, 4, 5]);
+  closures = (cfg?.closures ?? []).filter((c) => c.from && c.to);
+}
+
+/** Cierre del laboratorio que cae en ese día (o undefined). */
+export const closureOn = (d) => {
+  const day = isoDay(d);
+  return closures.find((c) => c.from <= day && day <= c.to);
+};
+
 export function isBusinessDay(d) {
-  const w = d.getDay();
-  if (w === 0 || w === 6) return false;
+  if (!workdays.has(d.getDay())) return false;
   const y = d.getFullYear();
   if (!cache.has(y)) cache.set(y, holidays(y));
-  return !cache.get(y).has(isoDay(d));
+  return !cache.get(y).has(isoDay(d)) && !closureOn(d);
 }
 
 const startOfDay = (x) => {
