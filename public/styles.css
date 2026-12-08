@@ -519,3 +519,75 @@ label.check>input{width:auto!important;flex:none}
 details.panel>summary{cursor:pointer;font-family:var(--f-display);font-weight:600}
 .items .qty input{width:7em}
 @media (max-width:700px){.board.funnel{grid-template-columns:1fr;min-width:0}}
+
+/* --- Fase 4: planificación (calendario, Gantt, equipos, alertas, tareas) --- */
+.nav-i small.count{background:var(--late);border-color:var(--late);color:var(--bg);font-weight:700}
+ul.alerts,ul.tasks,ul.agenda{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.alert-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px 12px;align-items:center;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:6px;padding:8px 10px}
+.alert-row.p-alta{border-left-color:var(--late)} .alert-row.p-media{border-left-color:var(--warn)}
+.alert-row .what{min-width:0} .alert-row .what .link{text-align:left;font-weight:600}
+.alert-row .acts{gap:4px;flex-wrap:wrap}
+.task-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:6px 0}
+.task-row .what{flex:1;min-width:12rem}
+.agenda li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--line)}
+.agenda .when{font-family:var(--f-mono);font-size:.8rem;color:var(--muted);min-width:7.5rem}
+.charts.two{grid-template-columns:1fr 1fr}
+.cal-bar{gap:8px;flex-wrap:wrap} .cal-title{margin-left:6px}
+.cal-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.cal-month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal-month .other{opacity:.55}
+.cal-wd{font-size:.74rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:2px 4px}
+.cal-day{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px;min-height:7rem;display:flex;flex-direction:column;gap:3px;min-width:0}
+.cal-month .cal-day{min-height:5.5rem}
+.cal-day.off{background:var(--sunk)}
+.cal-day.is-today{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.cal-dh{display:flex;justify-content:space-between;gap:4px;font-size:.76rem;font-weight:600;color:var(--muted)}
+.cal-dh small{font-weight:500;color:var(--warn);text-transform:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-chip{display:block;width:100%;text-align:left;font-size:.74rem;line-height:1.3;border:none;border-radius:4px;padding:2px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.cal-chip.is-late{box-shadow:inset 3px 0 0 var(--late)}
+.cal-chip.is-cancel{text-decoration:line-through;opacity:.6}
+.cal-day .more{font-size:.72rem;border:none;background:none;color:var(--accent);padding:0;text-align:left}
+.gantt{border:1px solid var(--line);border-radius:6px;overflow:auto;background:var(--surface)}
+.gt-row{display:grid;grid-template-columns:minmax(10rem,16rem) minmax(36rem,1fr);border-bottom:1px solid var(--line)}
+.gt-row.is-late .g-label{box-shadow:inset 3px 0 0 var(--late)}
+.g-head{position:sticky;top:0;background:var(--sunk);z-index:1}
+.g-label{padding:6px 8px;font-size:.82rem;display:flex;flex-direction:column;gap:2px;min-width:0;position:sticky;left:0;background:inherit;z-index:1}
+.gt-row:not(.g-head) .g-label{background:var(--surface)}
+.g-label small{color:var(--muted);font-size:.72rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-label .link{text-align:left;font-weight:600}
+.g-days{display:flex} .g-days span{flex:1;text-align:center;font-size:.72rem;padding:3px 0;border-left:1px solid var(--line);display:flex;flex-direction:column}
+.g-days span small{font-size:.62rem;color:var(--muted)} .g-days span.off{background:var(--bg)} .g-days span.is-today{color:var(--accent);font-weight:700}
+.g-cell{position:relative;min-height:2.4rem}
+.g-bg{position:absolute;inset:0;display:flex} .g-bg i{flex:1;border-left:1px solid var(--line)} .g-bg i.off{background:var(--sunk)}
+.g-track{position:relative;height:1.6rem;margin:4px 0}
+.g-bar{position:absolute;top:0;height:100%;border:none;border-radius:4px;padding:0 4px;font-size:.7rem;overflow:hidden;white-space:nowrap;text-align:left;min-width:4px}
+.g-bar span{overflow:hidden;text-overflow:ellipsis}
+.g-bar.cont{background-image:repeating-linear-gradient(45deg,transparent 0 5px,rgb(0 0 0/.08) 5px 9px)}
+.g-bar.is-late{box-shadow:0 0 0 2px var(--late)}
+.due-mark{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--late);pointer-events:none}
+.g-occ{position:relative;display:flex;font-size:.64rem;font-family:var(--f-mono)}
+.g-occ span{flex:1;text-align:center;color:var(--muted);min-height:1em}
+.g-occ span.used{color:var(--fg)} .g-occ span.over{color:var(--late);font-weight:700;background:var(--late-soft)}
+.spark{display:flex;align-items:flex-end;gap:2px;height:22px;min-width:84px}
+.spark i{flex:1;background:var(--accent);border-radius:2px 2px 0 0;min-height:1px;opacity:.75}
+.spark i.over{background:var(--late);opacity:1}
+.occ{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:3px}
+.occ>div{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:.68rem}
+.occ .bar{width:100%;height:46px;background:var(--sunk);border-radius:3px;display:flex;align-items:flex-end;overflow:hidden}
+.occ .bar i{width:100%;background:var(--accent);opacity:.8}
+.occ .over .bar i{background:var(--late);opacity:1} .occ .over b{color:var(--late)}
+.occ small{color:var(--muted);text-align:center}
+ul.warnings{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+ul.warnings li{background:var(--warn-soft);color:var(--warn);border-radius:6px;padding:4px 8px;font-size:.84rem}
+.presets{gap:6px;align-items:center;flex-wrap:wrap}
+.num-in{width:5rem}
+@media (max-width:700px){
+  .alert-row{grid-template-columns:1fr}
+  .cal-week{grid-template-columns:1fr}
+  .cal-month{grid-template-columns:repeat(7,minmax(2.6rem,1fr));overflow-x:auto}
+  .cal-month .cal-chip{font-size:0;height:6px;padding:0}
+  .charts.two{grid-template-columns:1fr}
+  .gt-row{grid-template-columns:8rem minmax(30rem,1fr)}
+  .occ{grid-template-columns:repeat(7,minmax(0,1fr))}
+}
+#planCal label.inline{max-width:100%;min-width:0} #planCal label.inline select{max-width:min(18rem,60vw)}

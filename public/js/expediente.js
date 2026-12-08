@@ -61,8 +61,10 @@ export function control(rec, key, type, opts = {}) {
   if (type === "long") return `<textarea ${a} rows="${opts.rows ?? 2}" maxlength="${opts.max ?? 2000}">${esc(v ?? "")}</textarea>`;
   if (type === "number" || type === "int") return `<input ${a} type="number" min="0" step="${type === "int" ? 1 : "any"}" value="${esc(v ?? "")}">`;
   if (type === "day") return `<input ${a} type="date" value="${esc(v ?? "")}">`;
+  if (type === "bool") return `<input ${a} type="checkbox" ${v ? "checked" : ""}>`;
+  if (type === "time") return `<input ${a} type="time" value="${esc(v ?? "")}">`;
   if (type === "date") return `<input ${a} type="datetime-local" value="${toLocalInput(v)}">`;
-  if (type === "enum") {
+  if (type === "enum" || type === "ref") {
     const list = opts.options ?? state.catalog[opts.list] ?? [];
     const blank = opts.blank === false ? "" : `<option value="">${esc(opts.blankLabel ?? "Sin dato")}</option>`;
     return `<select ${a}>${blank}${list.map((o) => `<option value="${esc(o.key)}" ${o.key === (v ?? "") ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>`;
@@ -80,17 +82,21 @@ export function control(rec, key, type, opts = {}) {
 /** Campo con su etiqueta. */
 export const field = (rec, key, label, type = "text", opts = {}) =>
   type === "ids" ? `<div class="full">${control(rec, key, type, { ...opts, label })}</div>`
+  : type === "bool" ? `<label class="check ${opts.full ? "full" : ""}">${control(rec, key, type, { ...opts, label })} ${esc(label)}</label>`
   : `<label class="${opts.full ? "full" : ""}">${esc(label)}${control(rec, key, type, { ...opts, label })}</label>`;
 
 function readControl(el) {
   const t = el.dataset.t;
   if (t === "ids") return [...el.querySelectorAll("input:checked")].map((i) => i.value);
+  if (t === "bool") return el.checked;
   const raw = el.value;
   if (t === "date") return fromLocalInput(raw);
   if (t === "day") return raw || null;
   if (t === "number") return raw === "" ? null : Number(raw);
   if (t === "int") return raw === "" ? null : Math.round(Number(raw));
   if (t === "enum") return raw;
+  if (t === "time") return raw;
+  if (t === "ref") return raw || null;
   return raw.trim();
 }
 
@@ -101,6 +107,7 @@ const blankish = (v) => v === "" || v === null || v === undefined;
 const COLLECTION = {
   "lab-samples": "labSamples", specimens: "specimens", evaluations: "evaluations", reports: "reports", comments: "comments",
   quotes: "quotes", samples: "samples", clients: "clients", contacts: "contacts", "purchase-orders": "purchaseOrders", billing: "billing",
+  equipment: "equipment", schedule: "schedule", tasks: "tasks", standards: "standards", "service-catalog": "serviceCatalog",
 };
 const recordOf = (kind, id) => state[COLLECTION[kind]]?.find((x) => x.id === id);
 
@@ -123,7 +130,8 @@ document.addEventListener("submit", async (e) => {
     const fixed = JSON.parse(form.dataset.fixed || "{}");
     const body = { ...fixed, ...Object.fromEntries(Object.entries(values).filter(([, v]) => !blankish(v) && !(Array.isArray(v) && !v.length))) };
     const res = await mutate(() => api(`/${kind}`, { method: "POST", body }));
-    if (res) redrawSheet();
+    if (res && form.dataset.openAs) openSheet(form.dataset.openAs, res.data.id);
+    else if (res) redrawSheet();
   }
 });
 

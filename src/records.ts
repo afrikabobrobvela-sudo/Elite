@@ -13,6 +13,7 @@ import type { ChangeOrigin, Row, Sample } from "./db";
 import type { CommentFields, EvaluationFields, LabSampleFields, RecordKind, ReportFields, SampleFields, SpecimenFields } from "./schemas";
 import * as model from "../public/js/model.js";
 import * as commercial from "./commercial";
+import * as planning from "./planning";
 
 type DB = D1Database;
 type Stmt = D1PreparedStatement;
@@ -25,6 +26,8 @@ interface Table {
   columns: Record<string, string>;
   /** Campos que no son columnas (vínculos, notas de revisión). */
   virtual?: string[];
+  /** Columnas 0/1 que la API maneja como sí/no. */
+  bools?: string[];
 }
 
 export const TABLES: Record<RecordKind, Table> = {
@@ -99,16 +102,63 @@ export const TABLES: Record<RecordKind, Table> = {
       currency: "currency", at: "at", notes: "notes",
     },
   },
+  equipment: {
+    table: "equipment",
+    entity: "equipment",
+    columns: {
+      code: "code", name: "name", kind: "kind", capacity: "capacity", location: "location", responsible: "responsible", status: "status",
+      calibratedOn: "calibrated_on", nextCalibrationOn: "next_calibration_on", maintainedOn: "maintained_on", nextMaintenanceOn: "next_maintenance_on",
+      notes: "notes",
+    },
+  },
+  schedule: {
+    table: "schedule",
+    entity: "schedule",
+    columns: {
+      kind: "kind", title: "title", serviceId: "service_id", quoteId: "quote_id", labSampleId: "lab_sample_id", equipmentId: "equipment_id",
+      responsible: "responsible", startsAt: "starts_at", endsAt: "ends_at", continuous: "continuous", effortMinutes: "effort_minutes", slots: "slots",
+      conditions: "conditions", dependsOn: "depends_on", status: "status", notes: "notes",
+    },
+    bools: ["continuous"],
+  },
+  tasks: {
+    table: "tasks",
+    entity: "task",
+    columns: {
+      title: "title", priority: "priority", responsible: "responsible", waitingOn: "waiting_on", dueOn: "due_on", remindOn: "remind_on",
+      status: "status", quoteId: "quote_id", serviceId: "service_id", alertKey: "alert_key", notes: "notes", doneAt: "done_at",
+    },
+  },
+  standards: {
+    table: "standards",
+    entity: "standard",
+    columns: { code: "code", version: "version", title: "title", scope: "scope", active: "active", notes: "notes" },
+    bools: ["active"],
+  },
+  "service-catalog": {
+    table: "service_catalog",
+    entity: "service_catalog",
+    columns: {
+      name: "name", standardId: "standard_id", equipmentKind: "equipment_kind", conditioningHours: "conditioning_hours",
+      conditioningMaxHours: "conditioning_max_hours", testHours: "test_hours", effortHours: "effort_hours", businessDays: "business_days",
+      price: "price", currency: "currency", active: "active", notes: "notes",
+    },
+    bools: ["active"],
+  },
 };
 
 /** Valor vacío de cada columna de texto (las de fecha, número e id quedan en null). */
-const NULLABLE = /(_id|_at|_start|_end|_until|_on|quantity|amount)$/;
+const NULLABLE = /(_id|_at|_start|_end|_until|_on|quantity|amount|capacity|slots|_minutes|_hours|_days|price|depends_on|alert_key)$/;
 /** Columnas que no se tocan como texto aunque se llamen como una de texto ("at" del comentario y del pago). */
 const NULL_COLUMNS = new Set(["at"]);
 
 function fromRow(t: Table, r: Row): Record<string, unknown> {
   const out: Record<string, unknown> = { id: r.id, createdAt: r.created_at, updatedAt: r.updated_at };
   for (const [k, col] of Object.entries(t.columns)) out[k] = r[col] ?? (NULLABLE.test(col) || NULL_COLUMNS.has(col) ? null : "");
+  for (const col of t.bools ?? []) {
+    const k = Object.keys(t.columns).find((x) => t.columns[x] === col)!;
+    out[k] = Boolean(r[col]);
+  }
   return out;
 }
 
@@ -129,6 +179,8 @@ export async function runBatches(DB: DB, stmts: Stmt[]) {
 export interface Settings {
   rules: Record<string, string>;
   weights: { default?: { prep: number; cond: number; test: number }; byTest?: Record<string, { prep: number; cond: number; test: number }> };
+  calendar?: { workdays: number[]; start: string; end: string; closures: { from: string; to: string; name: string }[] };
+  alerts?: Record<string, { on?: boolean; days?: number; hours?: number }>;
 }
 
 /** Todo lo de la Fase 2 para el tablero, en una sola lectura. */
@@ -149,10 +201,17 @@ export async function loadExtras(DB: DB) {
     DB.prepare("SELECT * FROM contacts ORDER BY name"),
     DB.prepare("SELECT * FROM purchase_orders ORDER BY received_at, created_at"),
     DB.prepare("SELECT * FROM billing ORDER BY at, created_at"),
+    DB.prepare("SELECT * FROM equipment ORDER BY code, name"),
+    DB.prepare("SELECT * FROM schedule ORDER BY starts_at"),
+    DB.prepare("SELECT * FROM tasks ORDER BY status, due_on, created_at"),
+    DB.prepare("SELECT * FROM alert_states"),
+    DB.prepare("SELECT * FROM standards ORDER BY code, version"),
+    DB.prepare("SELECT * FROM service_catalog ORDER BY name"),
   ]);
   const rows = res.map((r) => (r?.results ?? []) as Row[]);
-  const [labRows, ssRows, specRows, evalRows, repRows, rsRows, rspRows, revRows, comRows, docRows, setRows, cliRows, conRows, poRows, billRows] = rows as Row[][] as [
-    Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[],
+  const [labRows, ssRows, specRows, evalRows, repRows, rsRows, rspRows, revRows, comRows, docRows, setRows, cliRows, conRows, poRows, billRows,
+    eqRows, schRows, taskRows, alertRows, stdRows, catRows] = rows as Row[][] as [
+    Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[], Row[],
   ];
   const group = (list: Row[], key: string, val: string) => {
     const m = new Map<string, string[]>();
@@ -185,6 +244,12 @@ export async function loadExtras(DB: DB) {
     contacts: conRows.map((r) => fromRow(TABLES.contacts, r)),
     purchaseOrders: poRows.map((r) => fromRow(TABLES["purchase-orders"], r)),
     billing: billRows.map((r) => fromRow(TABLES.billing, r)),
+    equipment: eqRows.map((r) => fromRow(TABLES.equipment, r)),
+    schedule: schRows.map((r) => fromRow(TABLES.schedule, r)),
+    tasks: taskRows.map((r) => fromRow(TABLES.tasks, r)),
+    alertStates: alertRows.map((r) => ({ key: r.key, status: r.status, until: r.until ?? null, byRole: r.by_role, updatedAt: r.updated_at })),
+    standards: stdRows.map((r) => fromRow(TABLES.standards, r)),
+    serviceCatalog: catRows.map((r) => fromRow(TABLES["service-catalog"], r)),
   };
 }
 
@@ -542,6 +607,7 @@ export async function createRecord(DB: DB, kind: RecordKind, fields: Record<stri
   }
   if (kind === "purchase-orders" || kind === "billing") await inheritRefs(DB, f);
   if (kind === "purchase-orders" && !f.status) f.status = "recibida";
+  await planningChecks(DB, kind, f, null, id, now);
   const { cols, values } = columnsOf(t, f);
   const extra = kind === "comments" ? { by_role: origin.role } : {};
   const allCols = [...cols, ...Object.keys(extra), "id", "created_at", "updated_at"].filter((c) => !(kind === "comments" && c === "updated_at"));
@@ -561,6 +627,27 @@ export async function createRecord(DB: DB, kind: RecordKind, fields: Record<stri
   }
   await DB.batch([db.bumpVersion(DB)]);
   return id;
+}
+
+/** Los errores de validación de la planificación salen como los demás (422). */
+async function asInvalid(fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof planning.PlanInvalid) throw new Invalid(e.message);
+    throw e;
+  }
+}
+
+/** Validaciones y valores por omisión de equipos, programación, tareas y catálogos. */
+async function planningChecks(DB: DB, kind: RecordKind, f: Record<string, unknown>, current: Record<string, unknown> | null, id: string, now: string) {
+  await asInvalid(async () => {
+    if (kind === "schedule") await planning.prepareSchedule(DB, f, current, id);
+    if (kind === "tasks") await planning.prepareTask(DB, f, current, id, now);
+    if (kind === "equipment") await planning.assertUnique(DB, "equipment", f, current, id);
+    if (kind === "standards") await planning.assertUnique(DB, "standards", f, current, id);
+    if (kind === "service-catalog") await planning.assertUnique(DB, "service_catalog", f, current, id);
+  });
 }
 
 /** No dos fichas con el mismo nombre (sin distinguir mayúsculas, acentos ni espacios). */
@@ -599,6 +686,7 @@ export async function updateRecord(DB: DB, kind: RecordKind, id: string, fields:
   }
   if (kind === "clients" && f.name && model.norm(f.name as string) !== model.norm(current.name as string)) await assertClientName(DB, f.name as string, id);
   if (kind === "billing" && f.purchaseOrderId && f.quoteId === undefined) await inheritRefs(DB, f);
+  await planningChecks(DB, kind, f, current, id, now);
   const own = Object.fromEntries(Object.entries(f).filter(([k]) => k in t.columns));
   const diffs = db.diffFields(current, own);
   // Los vínculos también quedan en el historial (lista de servicios o muestras antes y después).
@@ -665,6 +753,10 @@ export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: st
   const current = (await getRecord(DB, kind, id)) as Record<string, unknown> | null;
   if (!current) throw new NotFound();
   if (kind === "clients") await commercial.assertClientUnused(DB, id);
+  await asInvalid(async () => {
+    if (kind === "equipment") await planning.assertEquipmentUnused(DB, id);
+    if (kind === "standards") await planning.assertStandardUnused(DB, id);
+  });
   const snapshot = Object.fromEntries(Object.keys(t.columns).map((k) => [k, current[k]]).filter(([, v]) => v !== "" && v !== null));
   const stmts: Stmt[] = [
     DB.prepare(`DELETE FROM ${t.table} WHERE id = ?`).bind(id),
@@ -690,6 +782,8 @@ export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: st
   if (kind === "contacts") stmts.push(DB.prepare("UPDATE quotes SET contact_id = NULL WHERE contact_id = ?").bind(id));
   if (kind === "clients") stmts.push(DB.prepare("UPDATE documents SET client_id = NULL WHERE client_id = ?").bind(id), DB.prepare("UPDATE lab_samples SET client_id = NULL WHERE client_id = ?").bind(id));
   if (kind === "purchase-orders") stmts.push(DB.prepare("UPDATE billing SET purchase_order_id = NULL WHERE purchase_order_id = ?").bind(id));
+  if (kind === "schedule") stmts.push(DB.prepare("UPDATE schedule SET depends_on = NULL WHERE depends_on = ?").bind(id));
+  if (kind === "lab-samples") stmts.push(DB.prepare("UPDATE schedule SET lab_sample_id = NULL WHERE lab_sample_id = ?").bind(id));
   await runBatches(DB, stmts);
   if (kind === "purchase-orders" && current.quoteId) await commercial.syncQuotePo(DB, current.quoteId as string, now, origin);
   const affected = (current.serviceIds as string[]) ?? [];
@@ -786,10 +880,23 @@ export async function removeDocument(DB: DB, id: string, now: string, origin: Ch
  * mismo número de partida). Copia la prueba, la cantidad, el cliente y el responsable; la etapa
  * inicial depende de si ya llegó la orden de compra.
  */
+/** Norma y días hábiles del catálogo de servicios para un servicio nuevo (solo lo que esté capturado). */
+function catalogDefaults(r: Row | undefined) {
+  const out: { standard?: string; standardVersion?: string; businessDays?: number } = {};
+  if (!r) return out;
+  if (r.code) out.standard = r.code as string;
+  if (r.version) out.standardVersion = r.version as string;
+  if (typeof r.business_days === "number") out.businessDays = r.business_days;
+  return out;
+}
+
 export async function servicesFromItems(DB: DB, quote: db.Quote, only: number[] | undefined, stage: StageKey | undefined, now: string, origin: ChangeOrigin) {
   const existing = await DB.prepare("SELECT item_no FROM samples WHERE quote_id = ?").bind(quote.id).all<Row>();
   const taken = new Set(existing.results.map((r) => String(r.item_no)));
   const bought = Boolean(quote.poReceivedAt) || quote.stage === "oc_recibida";
+  // El catálogo de servicios da la norma y los días hábiles típicos de cada ensayo (si se capturaron).
+  const cat = await DB.prepare("SELECT c.name, c.business_days, s.code, s.version FROM service_catalog c LEFT JOIN standards s ON s.id = c.standard_id").all<Row>();
+  const fromCatalog = new Map(cat.results.map((r) => [model.norm(r.name as string), r]));
   const created: string[] = [];
   for (const [i, item] of quote.items.entries()) {
     const itemNo = String(i + 1);
@@ -800,6 +907,7 @@ export async function servicesFromItems(DB: DB, quote: db.Quote, only: number[] 
         quoteId: quote.id, quote: quote.number, client: quote.client, salesRep: quote.salesRep, consultant: quote.consultant,
         itemNo, quantity: item.quantity, test: item.test.length <= 60 ? item.test : "", description: item.test,
         poStatus: bought ? "recibida" : "pendiente", adminByMe: true, testByMe: true,
+        ...catalogDefaults(fromCatalog.get(model.norm(item.test))),
       },
       stage ?? (bought ? "pendiente_material" : "pendiente_oc"),
       "Creado desde la partida " + itemNo,

@@ -6,6 +6,7 @@ import * as db from "./db";
 import * as schemas from "./schemas";
 import * as catalog from "./catalog";
 import * as records from "./records";
+import * as planning from "./planning";
 import * as commercial from "./commercial";
 
 export interface Env {
@@ -452,6 +453,7 @@ app.patch("/quotes/:id/events/:eventId", editorOnly, async (c) => {
 const NAMES: Record<schemas.RecordKind, string> = {
   "lab-samples": "Muestra", specimens: "Lote de probetas", evaluations: "Evaluación", reports: "Informe", comments: "Comentario",
   clients: "Cliente", contacts: "Contacto", "purchase-orders": "Orden de compra", billing: "Factura o pago",
+  equipment: "Equipo", schedule: "Actividad programada", tasks: "Tarea", standards: "Norma", "service-catalog": "Servicio del catálogo",
 };
 
 /** Traduce los errores del módulo de registros a respuestas de la API. */
@@ -552,6 +554,22 @@ app.put("/settings/:key", editorOnly, async (c) => {
   if (body instanceof Response) return body;
   await records.putSetting(c.env.DB, key, body, now(), { role: c.get("role"), source: "configuración" });
   return c.json({ data: (await records.getSettings(c.env.DB))[key as "rules" | "weights"] });
+});
+
+// --- Alertas: posponer, descartar o volver a mostrar --------------------------------
+
+app.put("/alert-states/:key", editorOnly, async (c) => {
+  const key = c.req.param("key") ?? "";
+  if (!key || key.length > 200) return fail(c, 422, "validation_error", "Alerta inválida");
+  const body = await parseBody(c, schemas.alertState);
+  if (body instanceof Response) return body;
+  await planning.setAlertState(c.env.DB, key, body, now(), { role: c.get("role"), source: "notificaciones" });
+  return c.json({ data: { key, ...body } });
+});
+
+app.delete("/alert-states/:key", editorOnly, async (c) => {
+  await planning.setAlertState(c.env.DB, c.req.param("key") ?? "", null, now(), { role: c.get("role"), source: "notificaciones" });
+  return c.body(null, 204);
 });
 
 // --- Actividades (registro de tiempo) ---------------------------------------

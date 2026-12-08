@@ -21,6 +21,13 @@ export const state = {
   contacts: [],
   purchaseOrders: [],
   billing: [],
+  // Fase 4: planificación
+  equipment: [],
+  schedule: [],
+  tasks: [],
+  alertStates: [],
+  standards: [],
+  serviceCatalog: [],
   etag: null,
   query: "",
   view: "muestras",
@@ -493,8 +500,10 @@ export function whenValue(id) {
 }
 
 /** Sugerencias de pruebas del catálogo para un <input list="testList">. */
-export const testDatalist = () =>
-  `<datalist id="testList">${state.catalog.tests.map((t) => `<option value="${esc(t)}"></option>`).join("")}</datalist>`;
+export const testDatalist = () => {
+  const names = [...new Set([...state.catalog.tests, ...(state.serviceCatalog ?? []).filter((c) => c.active).map((c) => c.name)])];
+  return `<datalist id="testList">${names.map((t) => `<option value="${esc(t)}"></option>`).join("")}</datalist>`;
+};
 
 export const matchesQuery = (...fields) => !state.query || fields.join(" ").toLowerCase().includes(state.query);
 
@@ -502,5 +511,6 @@ export const matchesQuery = (...fields) => !state.query || fields.join(" ").toLo
 export function applySizes(root) {
   for (const el of root.querySelectorAll("[data-h]")) el.style.height = el.dataset.h;
   for (const el of root.querySelectorAll("[data-w]")) el.style.width = el.dataset.w;
+  for (const el of root.querySelectorAll("[data-l]")) el.style.left = el.dataset.l;
   for (const el of root.querySelectorAll("[data-span]")) el.style.gridColumn = "span " + el.dataset.span;
 }

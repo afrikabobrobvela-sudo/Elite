@@ -438,3 +438,92 @@ test("gestión comercial: cliente, embudo, órdenes de compra e indicadores", as
   await expect(page.locator("#comIndicadores").getByText("Ventas (importe aceptado)")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("planificación: equipo, actividades con dependencia, calendario, alertas y tareas", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const p = info.project.name;
+  await login(page, "clave-editor");
+  const eqRes = await page.request.post("/api/v1/equipment", { data: { name: `Cámara ${p}`, code: `EQ-${p}`, capacity: 1, nextCalibrationOn: "2020-01-01" } });
+  expect(eqRes.ok()).toBe(true);
+  const eq = (await eqRes.json()).data;
+  const start = new Date(Math.ceil(Date.now() / 36e5) * 36e5 + 36e5);
+  const end = new Date(start.getTime() + 24 * 36e5);
+  const aRes = await page.request.post("/api/v1/schedule", {
+    data: { kind: "acondicionamiento", title: `Acond ${p}`, equipmentId: eq.id, startsAt: start.toISOString(), endsAt: end.toISOString() },
+  });
+  expect(aRes.ok()).toBe(true);
+  expect((await aRes.json()).data.continuous).toBe(true);
+  await page.reload();
+  await expect(page.locator("#liveTxt")).toHaveText("En vivo");
+
+  // Programar un ensayo que depende del acondicionamiento: el inicio se mueve al fin de este.
+  await nav(page, "Calendario de ensayos");
+  await page.getByRole("button", { name: "Programar actividad" }).click();
+  const sheet = page.locator("#sheetHost");
+  await sheet.getByLabel("Actividad", { exact: true }).selectOption("ensayo");
+  await sheet.getByLabel("Título (opcional)").fill(`Ensayo ${p}`);
+  await sheet.getByLabel("Equipo", { exact: true }).selectOption(eq.id);
+  const dep = sheet.getByLabel("Depende de (debe terminar antes)");
+  await dep.selectOption({ label: (await dep.locator("option", { hasText: `Acond ${p}` }).first().textContent()) ?? "" });
+  await sheet.getByRole("button", { name: "Programar", exact: true }).click();
+  await expect(sheet.getByRole("heading", { name: `Ensayo ${p}` })).toBeVisible();
+
+  // Moverlo antes de que termine el acondicionamiento no se guarda y dice por qué.
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const local = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}T${pad(start.getHours())}:00`;
+  await sheet.getByLabel("Inicio", { exact: true }).fill(local);
+  await sheet.getByLabel("Inicio", { exact: true }).blur();
+  await expect(sheet.locator(".sheet-error")).toContainText(`No puede empezar antes de que termine «Acond ${p}»`);
+  await sheet.getByRole("button", { name: "Cerrar" }).click();
+
+  // Vistas del calendario.
+  await page.locator("#planCal").getByRole("button", { name: "Gantt" }).click();
+  await expect(page.locator("#planCal .g-bar", { hasText: `Ensayo ${p}` }).first()).toBeAttached();
+  await page.locator("#planCal").getByRole("button", { name: "Por equipo" }).click();
+  await expect(page.locator("#planCal").getByRole("button", { name: `Cámara ${p}` })).toBeVisible();
+  await page.locator("#planCal").getByRole("button", { name: "Semana", exact: true }).click();
+
+  // Equipos: la calibración vencida se ve en la tabla y como alerta, que se convierte en tarea una sola vez.
+  await nav(page, "Equipos de laboratorio");
+  await expect(page.locator("#planEquip").getByText(`Cámara ${p}`)).toBeVisible();
+  await nav(page, "Notificaciones");
+  const row = page.locator("#planAlerts > ul.alerts .alert-row", { hasText: `Cámara ${p}: calibración vencida` });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Crear tarea" }).click();
+  await expect(sheet.getByRole("heading", { name: `Cámara ${p}: calibración vencida` })).toBeVisible();
+  await sheet.getByRole("button", { name: "Cerrar" }).click();
+  await expect(row).toHaveCount(0);
+  const dup = await page.request.post("/api/v1/tasks", { data: { title: "Otra", alertKey: `calibracion:${eq.id}` } });
+  expect(dup.status()).toBe(422);
+  await nav(page, "Mis actividades");
+  await expect(page.locator("#planTasks").getByRole("button", { name: `Cámara ${p}: calibración vencida` })).toBeVisible();
+
+  await nav(page, "Catálogo de servicios");
+  await expect(page.locator("#planCatSvc").getByText("Flamabilidad Horizontal")).toBeVisible();
+  await nav(page, "Catálogo de normas");
+  await expect(page.locator("#planStd").getByRole("button", { name: "Nueva norma" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("modo demo: vistas de planificación", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/#calendario");
+  await page.getByRole("button", { name: "Ver demo con datos ficticios" }).click();
+  await expect(page.getByRole("region", { name: "Modo demo" })).toBeVisible();
+  for (const mode of ["Día", "Semana", "Mes", "Gantt", "Por equipo", "Por consultor"]) {
+    await page.locator("#planCal").getByRole("button", { name: mode, exact: true }).click();
+  }
+  await nav(page, "Notificaciones");
+  await expect(page.locator("#planAlerts .alert-row").first()).toBeVisible();
+  await nav(page, "Equipos de laboratorio");
+  await page.locator("#planEquip tr.click").first().click();
+  await expect(page.locator("#sheetHost").getByText("Ocupación (próximos 14 días)")).toBeVisible();
+  await page.locator("#sheetHost").getByRole("button", { name: "Cerrar" }).click();
+  await nav(page, "Mis actividades");
+  await expect(page.locator("#planTasks").getByRole("heading", { name: "Tareas que me tocan" })).toBeVisible();
+  await nav(page, "Configuración");
+  await expect(page.locator("#cfgPlanning").getByText("Calendario del laboratorio")).toBeVisible();
+  expect(errors).toEqual([]);
+});

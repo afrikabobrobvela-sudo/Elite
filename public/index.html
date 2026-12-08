@@ -60,8 +60,8 @@
       <nav class="nav" id="nav">
         <p class="nav-h">Espacio de trabajo</p>
         <button class="nav-i soon" aria-disabled="true" title="Inicio / Dashboard: llega en la fase 5"><svg aria-hidden="true"><use href="#i-home"/></svg><span>Inicio / Dashboard</span><small>Fase 5</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Mis actividades: llega en la fase 4"><svg aria-hidden="true"><use href="#i-check"/></svg><span>Mis actividades</span><small>Fase 4</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Notificaciones: llega en la fase 4"><svg aria-hidden="true"><use href="#i-bell"/></svg><span>Notificaciones</span><small>Fase 4</small></button>
+        <button class="nav-i" data-nav="actividades" title="Mis actividades"><svg aria-hidden="true"><use href="#i-check"/></svg><span>Mis actividades</span></button>
+        <button class="nav-i" data-nav="notificaciones" title="Notificaciones"><svg aria-hidden="true"><use href="#i-bell"/></svg><span>Notificaciones</span></button>
         <p class="nav-h">Gestión comercial</p>
         <button class="nav-i" data-nav="clientes" title="Clientes"><svg aria-hidden="true"><use href="#i-users"/></svg><span>Clientes</span></button>
         <button class="nav-i" data-nav="cotizaciones" title="Cotizaciones"><svg aria-hidden="true"><use href="#i-doc"/></svg><span>Cotizaciones</span></button>
@@ -71,8 +71,8 @@
         <button class="nav-i" data-nav="servicios" title="Control maestro de servicios"><svg aria-hidden="true"><use href="#i-table"/></svg><span>Control maestro de servicios</span></button>
         <button class="nav-i" data-nav="recibos" title="Muestras y recibos"><svg aria-hidden="true"><use href="#i-flask"/></svg><span>Muestras y recibos</span></button>
         <button class="nav-i" data-nav="muestras" title="Tablero Kanban"><svg aria-hidden="true"><use href="#i-kanban"/></svg><span>Tablero Kanban</span></button>
-        <button class="nav-i soon" aria-disabled="true" title="Calendario de ensayos: llega en la fase 4"><svg aria-hidden="true"><use href="#i-cal"/></svg><span>Calendario de ensayos</span><small>Fase 4</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Equipos de laboratorio: llega en la fase 4"><svg aria-hidden="true"><use href="#i-tool"/></svg><span>Equipos de laboratorio</span><small>Fase 4</small></button>
+        <button class="nav-i" data-nav="calendario" title="Calendario de ensayos"><svg aria-hidden="true"><use href="#i-cal"/></svg><span>Calendario de ensayos</span></button>
+        <button class="nav-i" data-nav="equipos" title="Equipos de laboratorio"><svg aria-hidden="true"><use href="#i-tool"/></svg><span>Equipos de laboratorio</span></button>
         <button class="nav-i" data-nav="informes" title="Informes de resultados"><svg aria-hidden="true"><use href="#i-report"/></svg><span>Informes de resultados</span></button>
         <p class="nav-h">Productividad y análisis</p>
         <button class="nav-i" data-nav="productividad" data-anchor="timeline" title="Registro de tiempos"><svg aria-hidden="true"><use href="#i-clock"/></svg><span>Registro de tiempos</span></button>
@@ -81,8 +81,8 @@
         <button class="nav-i soon" aria-disabled="true" title="Indicadores operativos: llega en la fase 5"><svg aria-hidden="true"><use href="#i-gauge"/></svg><span>Indicadores operativos</span><small>Fase 5</small></button>
         <p class="nav-h">Administración</p>
         <button class="nav-i soon" aria-disabled="true" title="Usuarios y permisos: llega en la fase 6"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>Usuarios y permisos</span><small>Fase 6</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Catálogo de servicios: llega en la fase 4"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span><small>Fase 4</small></button>
-        <button class="nav-i soon" aria-disabled="true" title="Catálogo de normas: llega en la fase 4"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Catálogo de normas</span><small>Fase 4</small></button>
+        <button class="nav-i" data-nav="catservicios" title="Catálogo de servicios"><svg aria-hidden="true"><use href="#i-list"/></svg><span>Catálogo de servicios</span></button>
+        <button class="nav-i" data-nav="catnormas" title="Catálogo de normas"><svg aria-hidden="true"><use href="#i-book"/></svg><span>Catálogo de normas</span></button>
         <button class="nav-i" data-nav="config" title="Configuración"><svg aria-hidden="true"><use href="#i-gear"/></svg><span>Configuración</span></button>
         <button class="nav-i" data-nav="importar" title="Importación y exportación"><svg aria-hidden="true"><use href="#i-swap"/></svg><span>Importación y exportación</span></button>
       </nav>
@@ -127,6 +127,12 @@
     <section id="view-comercial" class="view" hidden><div id="comPipeline" class="imp"></div></section>
     <section id="view-ordenes" class="view" hidden><div id="comOrdenes" class="imp"></div></section>
     <section id="view-indicadores" class="view" hidden><div id="comIndicadores" class="imp"></div></section>
+    <section id="view-actividades" class="view" hidden><div id="planTasks" class="imp"></div></section>
+    <section id="view-notificaciones" class="view" hidden><div id="planAlerts" class="imp"></div></section>
+    <section id="view-calendario" class="view" hidden><div id="planCal" class="imp"></div></section>
+    <section id="view-equipos" class="view" hidden><div id="planEquip" class="imp"></div></section>
+    <section id="view-catservicios" class="view" hidden><div id="planCatSvc" class="imp"></div></section>
+    <section id="view-catnormas" class="view" hidden><div id="planStd" class="imp"></div></section>
 
     <section id="view-servicios" class="view" hidden>
       <div class="quick" id="masterQuick" role="group" aria-label="Vistas rápidas"></div>
@@ -163,6 +169,7 @@
         <p class="note">Se recuerda en este navegador.</p>
       </section>
       <div id="cfgBusiness" class="imp"></div>
+      <div id="cfgPlanning" class="imp"></div>
       <section class="panel imp-step"><h3>Respaldos</h3>
         <p class="note">Antes de actualizar la base de datos, <code>configurar.cmd</code> hace un respaldo completo con <code>npm run respaldo</code> y lo guarda en la carpeta <code>respaldos</code> de tu computadora.</p>
       </section>
