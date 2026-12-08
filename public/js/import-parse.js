@@ -116,6 +116,7 @@ const AMBIGUOUS = /\bliberad[oa]\b|\bterminad[oa]\b|\bpendiente\b|\ben proceso\b
  */
 export function splitStatus(text, strict = true) {
   const src = norm(String(text ?? "").replace(/(\d)\.(\d)/g, "$1-$2")).replace(/(\d) (\d)/g, "$1-$2");
+  /** @type {Record<string, any>} */
   const fields = {};
   const review = [];
   let rest = src;
@@ -146,6 +147,7 @@ export const joinMany = (text) =>
 export function splitReceipt(text) {
   const raw = String(text ?? "");
   const codes = raw.match(/\bR\s?\d{2}[.-]\d+\b/gi) ?? [];
+  /** @type {Record<string, any>} */
   const fields = { receipt: codes.length ? codes.map((c) => c.replace(/\s/g, "")).join(", ") : raw.split("\n")[0].trim() };
   const n = norm(raw);
   const date = parseDate(raw);
@@ -162,6 +164,7 @@ export function splitResponsible(text) {
   const raw = String(text ?? "");
   const ot = raw.match(/\bOT\s?\d{2}[-.]\d+\b/gi);
   const name = raw.replace(/\bOT\s?\d{2}[-.]\d+\b/gi, "").replace(new RegExp(D, "g"), "").replace(/\s+/g, " ").trim();
+  /** @type {Record<string, any>} */
   const fields = {};
   if (ot) fields.workOrder = ot.map((o) => o.replace(/\s/g, "").toUpperCase()).join(", ");
   if (name) fields.consultant = name;
@@ -188,6 +191,7 @@ export function deriveStage(f) {
  * Devuelve { quoteNumber, client, stage, fields, review: [motivos], empty }.
  */
 export function buildRow(headers, mapping, cells) {
+  /** @type {Record<string, any>} */
   const fields = {};
   const notes = [];
   const review = [];
