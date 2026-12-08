@@ -32,7 +32,8 @@ where npm >nul 2>nul || (
 call npm install || goto :error
 
 echo.
-echo [3/4] Actualizando la base de datos en linea...
+echo [3/4] Respaldando y actualizando la base de datos en linea...
+call npm run respaldo || goto :error
 echo       Si pregunta si quieres continuar, escribe y y presiona Enter.
 call npm run db:migrate:remote || goto :error
 
