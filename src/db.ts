@@ -117,6 +117,10 @@ export interface Activity {
   note: string;
   quoteId: string | null;
   sampleId: string | null;
+  clientId: string | null;
+  labSampleId: string | null;
+  consultant: string;
+  paused: boolean;
 }
 
 export type Row = Record<string, unknown>;
@@ -206,6 +210,10 @@ const ACTIVITY_COLUMNS: Record<keyof ActivityFields, string> = {
   note: "note",
   quoteId: "quote_id",
   sampleId: "sample_id",
+  clientId: "client_id",
+  labSampleId: "lab_sample_id",
+  consultant: "consultant",
+  paused: "paused",
 };
 
 export const toDb = (v: unknown) => (typeof v === "boolean" ? (v ? 1 : 0) : Array.isArray(v) ? JSON.stringify(v) : v);
@@ -337,6 +345,10 @@ function toActivity(r: Row): Activity {
     note: r.note as string,
     quoteId: (r.quote_id as string | null) ?? null,
     sampleId: (r.sample_id as string | null) ?? null,
+    clientId: (r.client_id as string | null) ?? null,
+    labSampleId: (r.lab_sample_id as string | null) ?? null,
+    consultant: (r.consultant as string | null) ?? "",
+    paused: Boolean(r.paused),
   };
 }
 

@@ -177,26 +177,40 @@ export const CONDITIONING_LIMITS: Record<string, { minDays: number; maxDays: num
 };
 
 /** Tipos de actividad para el registro de tiempo, agrupados en administrativo / evaluación / otro. */
+// Las claves de antes se conservan (hay registros con ellas); en la Fase 5 se agregan las demás
+// categorías y se agrupan en comercial, técnico, administrativo y otras.
 export const ACTIVITY_TYPES = [
-  { key: "cotizacion", name: "Elaborar cotización", group: "admin" },
-  { key: "norma", name: "Revisar norma y alcance", group: "admin" },
-  { key: "seguimiento", name: "Seguimiento a cotizaciones y solicitudes", group: "admin" },
-  { key: "clientes", name: "Atención a clientes", group: "admin" },
-  { key: "recibo", name: "Recibo de muestra", group: "admin" },
-  { key: "maquinado", name: "VoBo y orden de maquinado", group: "admin" },
-  { key: "prueba", name: "Pruebas de laboratorio", group: "eval" },
-  { key: "reporte", name: "Elaboración de reporte", group: "eval" },
-  { key: "revision", name: "Revisión de reportes de par", group: "eval" },
-  { key: "otra", name: "Otra actividad", group: "otro" },
+  { key: "cotizacion", name: "Elaboración de cotizaciones", group: "comercial" },
+  { key: "seguimiento", name: "Seguimiento comercial", group: "comercial" },
+  { key: "clientes", name: "Atención a clientes", group: "comercial" },
+  { key: "norma", name: "Revisión de normas y alcance", group: "tecnico" },
+  { key: "recepcion", name: "Recepción de muestras", group: "tecnico" },
+  { key: "probetas", name: "Preparación de probetas", group: "tecnico" },
+  { key: "maquinado", name: "Maquinado (VoBo y orden)", group: "tecnico" },
+  { key: "acondicionamiento", name: "Acondicionamiento (montar y retirar)", group: "tecnico" },
+  { key: "prueba", name: "Ejecución de ensayos", group: "tecnico" },
+  { key: "reporte", name: "Elaboración de informes", group: "tecnico" },
+  { key: "revision", name: "Revisión de informes", group: "tecnico" },
+  { key: "calidad", name: "Actividades de calidad", group: "tecnico" },
+  { key: "mantenimiento", name: "Mantenimiento de equipos", group: "tecnico" },
+  { key: "recibo", name: "Elaboración de recibos", group: "administrativo" },
+  { key: "administrativas", name: "Actividades administrativas", group: "administrativo" },
+  { key: "capacitacion", name: "Capacitación", group: "otro" },
+  { key: "academia", name: "Servicio a la academia", group: "otro" },
+  { key: "investigacion", name: "Investigación y desarrollo", group: "otro" },
+  { key: "plataformas", name: "Desarrollo y mejora de plataformas", group: "otro" },
+  { key: "reuniones", name: "Reuniones", group: "otro" },
+  { key: "otra", name: "Otras actividades", group: "otro" },
 ] as const;
 
 export type ActivityTypeKey = (typeof ACTIVITY_TYPES)[number]["key"];
 export const ACTIVITY_TYPE_KEYS = ACTIVITY_TYPES.map((a) => a.key) as [ActivityTypeKey, ...ActivityTypeKey[]];
 
 export const ACTIVITY_GROUPS = [
-  { key: "admin", name: "Administrativo" },
-  { key: "eval", name: "Evaluación de muestras" },
-  { key: "otro", name: "Otro" },
+  { key: "comercial", name: "Comercial" },
+  { key: "tecnico", name: "Técnico" },
+  { key: "administrativo", name: "Administrativo" },
+  { key: "otro", name: "Otras" },
 ] as const;
 
 // --- Control maestro de servicios (Fase 1) -------------------------------------------------------

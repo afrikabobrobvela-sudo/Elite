@@ -371,11 +371,11 @@ function makeActivities(r, quotes, samples, start, now) {
       }
       const mins = 30 * (1 + Math.floor(r() * 5));
       const stop = new Date(Math.min(t.getTime() + mins * 6e4, end.getTime()));
-      const kind = r() < 0.06 ? "otra" : r() < adminShare ? ADMIN[Math.floor(r() * ADMIN.length)] : EVAL[Math.floor(r() * EVAL.length)];
+      const kind = r() < 0.06 ? ["otra", "reuniones", "capacitacion", "calidad", "plataformas"][t.getDate() % 5] : r() < adminShare ? ADMIN[Math.floor(r() * ADMIN.length)] : EVAL[Math.floor(r() * EVAL.length)];
       const ref = linkFor(r, kind, quotes, samples, t);
       if (t.getTime() >= now.getTime()) break;
       const running = stop.getTime() > now.getTime();
-      out.push({ id: newId(), type: kind, startedAt: t.toISOString(), endedAt: running ? null : stop.toISOString(), note: "", ...ref });
+      out.push({ id: newId(), type: kind, startedAt: t.toISOString(), endedAt: running ? null : stop.toISOString(), note: "", consultant: "Rodrigo", clientId: null, labSampleId: null, paused: false, ...ref });
       if (running) break;
       t = stop;
     }
@@ -831,8 +831,9 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
   }
   if (kind === "activities") {
     if (body?.endedAt && body.startedAt && body.endedAt < body.startedAt) fail(422, "La hora de fin es anterior a la de inicio");
+    if (body && method !== "DELETE") activityLinks(body);
     if (method === "POST") {
-      const a = { id: newId(), startedAt: now, endedAt: null, note: "", quoteId: null, sampleId: null, ...body };
+      const a = { id: newId(), startedAt: now, endedAt: null, note: "", quoteId: null, sampleId: null, clientId: null, labSampleId: null, consultant: "", paused: false, ...body };
       setRunning(a);
       db.activities.push(a);
       changed();
@@ -929,6 +930,21 @@ function quoteChanges(q) {
   for (const d of db.documents) if (d.quoteId === q.id || svc.includes(d.serviceId)) ids.add(d.id);
   for (const c of db.comments) if (c.quoteId === q.id || svc.includes(c.serviceId)) ids.add(c.id);
   return changeLog.filter((c) => ids.has(c.entityId)).reverse().slice(0, 500);
+}
+
+/** Como el servidor: un bloque ligado a un servicio, muestra o cotización toma su cotización y cliente. */
+function activityLinks(f) {
+  if (f.sampleId) {
+    const s = db.samples.find((x) => x.id === f.sampleId) ?? fail(422, "El servicio no existe");
+    f.quoteId ??= s.quoteId ?? null;
+    f.clientId ??= s.clientId ?? null;
+  }
+  if (f.labSampleId) {
+    const m = db.labSamples.find((x) => x.id === f.labSampleId) ?? fail(422, "La muestra no existe");
+    f.quoteId ??= m.quoteId ?? null;
+    f.clientId ??= m.clientId ?? null;
+  }
+  if (f.quoteId) f.clientId ??= (db.quotes.find((x) => x.id === f.quoteId) ?? fail(422, "La cotización no existe")).clientId ?? null;
 }
 
 /** Mismas validaciones de planificación que el servidor (src/planning.ts). */

@@ -64,11 +64,16 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   const number = `C-E2E-${info.project.name}`;
   await login(page, "clave-editor");
 
-  // Cronómetro: inicia una actividad y la termina.
+  // Cronómetro: inicia una actividad, la pausa, la reanuda y la termina.
+  const bar = page.getByRole("region", { name: "Actividad en curso" });
   await page.locator("#actType").selectOption("cotizacion");
   await page.getByRole("button", { name: "Iniciar" }).click();
-  await expect(page.getByRole("region", { name: "Actividad en curso" }).getByText("Elaborar cotización")).toBeVisible();
-  await page.getByRole("button", { name: "Terminar" }).click();
+  await expect(bar.getByText("Elaboración de cotizaciones")).toBeVisible();
+  await bar.getByRole("button", { name: "Pausar" }).click();
+  await expect(bar.getByText("En pausa:")).toBeVisible();
+  await bar.getByRole("button", { name: "Reanudar" }).click();
+  await expect(bar.getByRole("button", { name: "Pausar" })).toBeVisible();
+  await bar.getByRole("button", { name: "Finalizar" }).click();
   await expect(page.getByRole("button", { name: "Iniciar" })).toBeVisible();
 
   // Cotización que se compra y de la que sale una muestra.
@@ -123,7 +128,7 @@ test("cotización con su muestra y tiempo registrado", async ({ page }, info) =>
   // La línea del tiempo junta las dos cosas.
   await nav(page, "Mi productividad");
   await expect(page.locator("#timeline").getByText(number).first()).toBeVisible();
-  await expect(page.locator("#chartTypes").getByText("Elaborar cotización")).toBeVisible();
+  await expect(page.locator("#chartTypes").getByText("Elaboración de cotizaciones")).toBeVisible();
 });
 
 test("cotización con fechas pasadas pide seguimiento a los 15 días", async ({ page }, info) => {
@@ -538,4 +543,75 @@ test("empezar desde cero pide escribir BORRAR y se puede cancelar", async ({ pag
   await expect(page.locator("#wipeGo")).toBeEnabled();
   await page.locator("#wipeCancel").click();
   await expect(page.locator("#wipeAsk")).toBeVisible();
+});
+
+test("inicio, indicadores operativos y de productividad con sus registros", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const p = info.project.name;
+  await login(page, "clave-editor");
+  const due = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+  const svc = await page.request.post("/api/v1/samples", { data: { quote: `C-INI-${p}`, client: `Cliente Inicio ${p}`, test: "FTIR", consultant: "Consultor E2E", dueOn: due } });
+  expect(svc.ok()).toBe(true);
+  await page.request.post("/api/v1/activities", { data: { type: "prueba", sampleId: (await svc.json()).data.id, consultant: "Consultor E2E", startedAt: new Date(Date.now() - 2 * 36e5).toISOString(), endedAt: new Date(Date.now() - 36e5).toISOString() } });
+  await page.reload();
+  await expect(page.locator("#liveTxt")).toHaveText("En vivo");
+
+  // Tablero: la tarjeta de vencidos abre sus registros.
+  await nav(page, "Inicio / Dashboard");
+  await page.locator("#dashHost").getByRole("button", { name: /Servicios que excedieron su fecha compromiso/ }).click();
+  const sheet = page.locator("#sheetHost");
+  await expect(sheet.getByRole("heading", { name: "Servicios que excedieron su fecha compromiso" })).toBeVisible();
+  await expect(sheet.getByText(`Cliente Inicio ${p}`)).toBeVisible();
+  const dl = page.waitForEvent("download");
+  await sheet.getByRole("button", { name: "Descargar Excel" }).click();
+  expect((await dl).suggestedFilename()).toMatch(/\.xlsx$/);
+  await sheet.getByRole("button", { name: "Cerrar" }).click();
+
+  // Personalizar: ocultar una tarjeta.
+  await page.getByRole("button", { name: "Personalizar tarjetas" }).click();
+  await page.getByRole("checkbox", { name: "Servicios activos" }).uncheck();
+  await expect(page.locator("#dashHost .dash-cards").getByText("Servicios activos")).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Servicios activos" }).check();
+
+  await nav(page, "Indicadores operativos");
+  await page.locator("#opStatus").selectOption("en_proceso");
+  await expect(page.locator("#opsHost").getByText("Principales causas de retraso")).toBeVisible();
+  await page.locator("#opsHost figure", { hasText: "Servicios por cliente" }).getByRole("button", { name: new RegExp(`Cliente Inicio ${p}`) }).click();
+  await expect(sheet.getByText(`C-INI-${p}`)).toBeVisible();
+  await sheet.getByRole("button", { name: "Cerrar" }).click();
+
+  await nav(page, "Mi productividad");
+  await page.locator("#ppWho").selectOption("Consultor E2E");
+  await expect(page.locator("#prodIndicators figure", { hasText: "Tiempo por actividad" }).getByText("Ejecución de ensayos")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("alta directa de una muestra para ensayo en Muestras y recibos", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const code = `M26.${info.project.name === "celular" ? "902" : "901"}`;
+  await login(page, "clave-editor");
+  await nav(page, "Muestras y recibos");
+  // Aquí el cronómetro es de ensayo: no pide la actividad.
+  await expect(page.locator("#actType")).toHaveCount(0);
+  await expect(page.locator("#activityBar")).toContainText("Ejecución de ensayos");
+  await page.locator("#regRecibos").getByRole("button", { name: "Nueva muestra" }).click();
+  const sheet = page.locator("#sheetHost");
+  await sheet.getByLabel("ID de la muestra").fill(code);
+  await sheet.getByLabel("Cotización").fill("C26.900");
+  await sheet.getByLabel("Cliente").fill("Cliente Alta Directa");
+  await sheet.getByLabel("Consultor comercial").fill("Vendedor E2E");
+  await sheet.getByLabel("Consultor que realiza la prueba").fill("Ensayista E2E");
+  await sheet.getByRole("button", { name: "Registrar muestra" }).click();
+  await expect(sheet.getByRole("heading", { name: code })).toBeVisible();
+  await expect(sheet).toContainText("Recibido por consultor");
+  await sheet.getByRole("button", { name: "Cerrar" }).click();
+  await expect(page.locator("#regRecibos")).toContainText(code);
+  // Repetir el ID no crea otra.
+  await page.locator("#regRecibos").getByRole("button", { name: "Nueva muestra" }).click();
+  await sheet.getByLabel("ID de la muestra").fill(code);
+  await sheet.getByRole("button", { name: "Registrar muestra" }).click();
+  await expect(sheet.locator("#qsMsg")).toContainText("ya está registrada");
+  expect(errors).toEqual([]);
 });

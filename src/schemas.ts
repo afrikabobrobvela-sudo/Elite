@@ -188,6 +188,10 @@ export const activityFields = z.object({
   note: text(500).optional(),
   quoteId: z.string().max(64).nullable().optional(),
   sampleId: z.string().max(64).nullable().optional(),
+  clientId: z.string().max(64).nullable().optional(),
+  labSampleId: z.string().max(64).nullable().optional(),
+  consultant: text(100).optional(),
+  paused: z.boolean().optional(),
 });
 
 export const createActivity = activityFields.extend({ type: z.enum(ACTIVITY_TYPE_KEYS) });

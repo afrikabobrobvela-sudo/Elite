@@ -593,3 +593,30 @@ ul.warnings li{background:var(--warn-soft);color:var(--warn);border-radius:6px;p
 #planCal label.inline{max-width:100%;min-width:0} #planCal label.inline select{max-width:min(18rem,60vw)}
 .wipe-list{columns:2;margin:.5rem 0;padding-left:1.2rem}
 @media (max-width:600px){.wipe-list{columns:1}}
+
+/* --- Fase 5: tablero, indicadores operativos y de productividad --- */
+:root{--g-gray:#8a96a3}
+.g-comercial{background:var(--g-admin)} .g-tecnico{background:var(--g-eval)} .g-administrativo{background:var(--g-otro)} .g-otro{background:var(--g-gray)}
+.g-bar1{background:var(--accent)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px}
+.kpi.click,button.kpi{text-align:left;cursor:pointer;font:inherit;color:inherit}
+button.kpi:hover{border-color:var(--accent)}
+.dash-cards{grid-template-columns:repeat(auto-fill,minmax(11.5rem,1fr))}
+.dash-cards .kpi span{text-transform:none;letter-spacing:0;font-size:.8rem}
+.dash-pick{display:flex;flex-wrap:wrap;gap:6px 16px}
+.dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:12px;align-items:start}
+.dash-grid ul.plain{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.dash-grid .when{font-family:var(--f-mono);font-size:.78rem;color:var(--muted);margin-right:4px}
+.big-clock{font-family:var(--f-mono);font-size:2rem;font-weight:600;margin:4px 0}
+.stackbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--sunk);gap:2px;margin:8px 0 4px}
+.mini-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.mini-week>div{background:var(--sunk);border-radius:6px;padding:6px;display:flex;flex-direction:column;gap:2px;font-size:.76rem}
+.mini-week b{text-transform:capitalize}
+.charts.ops{grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr))}
+.hrow.drill{width:100%;border:none;background:none;padding:2px 0;font:inherit;color:inherit;text-align:left;cursor:pointer;border-radius:4px}
+.hrow.drill:hover{background:var(--sunk)}
+.filters{flex-wrap:wrap;gap:8px}
+.two-tables{gap:12px;align-items:flex-start;flex-wrap:wrap} .two-tables table{flex:1;min-width:12rem}
+.rec.paused{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+@media (max-width:700px){.mini-week{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.mini-week .chip{white-space:normal;text-align:center}

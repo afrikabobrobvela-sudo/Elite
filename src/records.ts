@@ -781,10 +781,10 @@ export async function deleteRecord(DB: DB, kind: RecordKind, id: string, now: st
     );
   }
   if (kind === "contacts") stmts.push(DB.prepare("UPDATE quotes SET contact_id = NULL WHERE contact_id = ?").bind(id));
-  if (kind === "clients") stmts.push(DB.prepare("UPDATE documents SET client_id = NULL WHERE client_id = ?").bind(id), DB.prepare("UPDATE lab_samples SET client_id = NULL WHERE client_id = ?").bind(id));
+  if (kind === "clients") stmts.push(DB.prepare("UPDATE documents SET client_id = NULL WHERE client_id = ?").bind(id), DB.prepare("UPDATE lab_samples SET client_id = NULL WHERE client_id = ?").bind(id), DB.prepare("UPDATE activities SET client_id = NULL WHERE client_id = ?").bind(id));
   if (kind === "purchase-orders") stmts.push(DB.prepare("UPDATE billing SET purchase_order_id = NULL WHERE purchase_order_id = ?").bind(id));
   if (kind === "schedule") stmts.push(DB.prepare("UPDATE schedule SET depends_on = NULL WHERE depends_on = ?").bind(id));
-  if (kind === "lab-samples") stmts.push(DB.prepare("UPDATE schedule SET lab_sample_id = NULL WHERE lab_sample_id = ?").bind(id));
+  if (kind === "lab-samples") stmts.push(DB.prepare("UPDATE schedule SET lab_sample_id = NULL WHERE lab_sample_id = ?").bind(id), DB.prepare("UPDATE activities SET lab_sample_id = NULL WHERE lab_sample_id = ?").bind(id));
   await runBatches(DB, stmts);
   if (kind === "purchase-orders" && current.quoteId) await commercial.syncQuotePo(DB, current.quoteId as string, now, origin);
   const affected = (current.serviceIds as string[]) ?? [];

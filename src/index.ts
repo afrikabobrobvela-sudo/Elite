@@ -585,9 +585,38 @@ app.delete("/alert-states/:key", editorOnly, async (c) => {
 
 // --- Actividades (registro de tiempo) ---------------------------------------
 
+/**
+ * Un bloque de tiempo ligado a un servicio, a una muestra o a una cotización toma de ahí lo que falte
+ * (cotización y cliente), para poder sumar el tiempo por cliente sin capturarlo dos veces.
+ */
+async function activityLinks(DB: D1Database, f: schemas.ActivityFields): Promise<string | null> {
+  const one = (sql: string, id: string) => DB.prepare(sql).bind(id).first<Record<string, string | null>>();
+  if (f.sampleId) {
+    const s = await one("SELECT quote_id, client_id FROM samples WHERE id = ?", f.sampleId);
+    if (!s) return "El servicio no existe";
+    if (f.quoteId == null && s.quote_id) f.quoteId = s.quote_id;
+    if (f.clientId == null && s.client_id) f.clientId = s.client_id;
+  }
+  if (f.labSampleId) {
+    const m = await one("SELECT quote_id, client_id FROM lab_samples WHERE id = ?", f.labSampleId);
+    if (!m) return "La muestra no existe";
+    if (f.quoteId == null && m.quote_id) f.quoteId = m.quote_id;
+    if (f.clientId == null && m.client_id) f.clientId = m.client_id;
+  }
+  if (f.quoteId) {
+    const q = await one("SELECT client_id FROM quotes WHERE id = ?", f.quoteId);
+    if (!q) return "La cotización no existe";
+    if (f.clientId == null && q.client_id) f.clientId = q.client_id;
+  }
+  if (f.clientId && !(await one("SELECT id FROM clients WHERE id = ?", f.clientId))) return "El cliente no existe";
+  return null;
+}
+
 app.post("/activities", editorOnly, async (c) => {
   const body = await parseBody(c, schemas.createActivity);
   if (body instanceof Response) return body;
+  const bad = await activityLinks(c.env.DB, body);
+  if (bad) return fail(c, 422, "validation_error", bad);
   if (endBeforeStart(body.startedAt ?? now(), body.endedAt)) {
     return fail(c, 422, "validation_error", "La hora de fin es anterior a la de inicio");
   }
@@ -604,6 +633,8 @@ app.patch("/activities/:id", editorOnly, async (c) => {
   const start = body.startedAt ?? current.startedAt;
   const end = body.endedAt !== undefined ? body.endedAt : current.endedAt;
   if (endBeforeStart(start, end)) return fail(c, 422, "validation_error", "La hora de fin es anterior a la de inicio");
+  const bad = await activityLinks(c.env.DB, body);
+  if (bad) return fail(c, 422, "validation_error", bad);
   await db.updateActivity(c.env.DB, current.id, body, now());
   return c.json({ data: await db.getActivity(c.env.DB, current.id) });
 });
