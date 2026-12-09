@@ -961,3 +961,18 @@ export async function quoteChanges(DB: DB, quoteId: string, limit = 500) {
 }
 
 export type { CommentFields, EvaluationFields, LabSampleFields, ReportFields, SpecimenFields };
+
+/**
+ * ¿Lleva acondicionamiento un ensayo nuevo? Sale de lo ya registrado: el catálogo de servicios (0 h = no
+ * lleva) o, si no lo dice, el último servicio del mismo ensayo en el que se indicó. '' si no se sabe.
+ */
+export async function conditioningDefault(DB: DB, test: string | undefined): Promise<"" | "si" | "no"> {
+  const name = (test ?? "").trim();
+  if (!name) return "";
+  const cat = await DB.prepare("SELECT conditioning_hours AS h FROM service_catalog WHERE lower(name) = lower(?) AND conditioning_hours IS NOT NULL LIMIT 1")
+    .bind(name).first<{ h: number }>();
+  if (cat) return cat.h > 0 ? "si" : "no";
+  const last = await DB.prepare("SELECT conditioning AS c FROM samples WHERE lower(test) = lower(?) AND conditioning <> '' ORDER BY updated_at DESC LIMIT 1")
+    .bind(name).first<{ c: string }>();
+  return last?.c === "si" || last?.c === "no" ? last.c : "";
+}

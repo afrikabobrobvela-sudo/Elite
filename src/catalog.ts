@@ -27,10 +27,10 @@ export const STAGES = [
   { key: "maquinado", name: "En maquinado", column: 2, phase: "admin", owner: "taller", who: "Taller", tech: "maquinado", doc: "pendiente", applies: { field: "machining", in: ["", "si"] } },
   { key: "probetas", name: "Probetas listas", column: 2, phase: "admin", owner: "admin", who: "Recoger y entregar a consultor", tech: "preparacion", doc: "pendiente" },
   { key: "recibido", name: "Recibido por consultor", column: 2, phase: "eval", owner: "tester", who: "Por iniciar", activity: "prueba", tech: "preparacion", doc: "pendiente" },
-  { key: "pendiente_acond", name: "Pendiente de acondicionamiento", column: 2, phase: "eval", owner: "tester", who: "Iniciar acondicionamiento", activity: "prueba", tech: "preparacion", doc: "pendiente" },
+  { key: "pendiente_acond", name: "Pendiente de acondicionamiento", column: 2, phase: "eval", owner: "tester", who: "Iniciar acondicionamiento", activity: "prueba", tech: "preparacion", doc: "pendiente", applies: { field: "conditioning", in: ["", "si"] } },
   // 3. Evaluación
-  { key: "acondicionando", name: "En acondicionamiento", column: 3, phase: "eval", owner: "espera", who: "Tiempo de norma", tech: "acondicionamiento", doc: "pendiente" },
-  { key: "acond_terminado", name: "Acondicionamiento finalizado", column: 3, phase: "eval", owner: "tester", who: "Sacar del acondicionamiento", activity: "prueba", tech: "acondicionamiento", doc: "pendiente" },
+  { key: "acondicionando", name: "En acondicionamiento", column: 3, phase: "eval", owner: "espera", who: "Tiempo de norma", tech: "acondicionamiento", doc: "pendiente", applies: { field: "conditioning", in: ["", "si"] } },
+  { key: "acond_terminado", name: "Acondicionamiento finalizado", column: 3, phase: "eval", owner: "tester", who: "Sacar del acondicionamiento", activity: "prueba", tech: "acondicionamiento", doc: "pendiente", applies: { field: "conditioning", in: ["", "si"] } },
   { key: "pendiente_ensayo", name: "Pendiente de ensayo", column: 3, phase: "eval", owner: "tester", who: "Iniciar el ensayo", activity: "prueba", tech: "evaluacion", doc: "pendiente" },
   { key: "prueba", name: "En prueba", column: 3, phase: "eval", owner: "tester", who: "Consultor", activity: "prueba", tech: "evaluacion", doc: "pendiente" },
   { key: "evaluacion_terminada", name: "Evaluación finalizada", column: 3, phase: "eval", owner: "tester", who: "Pasar a informe", tech: "evaluacion_terminada", doc: "pendiente" },
@@ -266,6 +266,13 @@ export const PAYMENT_KEYS = keysOf(PAYMENT_STATUSES);
 export const REPORT_KEYS = keysOf(REPORT_STATUSES);
 export const MACHINING_KEYS = keysOf(MACHINING_OPTIONS);
 
+/** ¿El ensayo lleva acondicionamiento? Con "no" se saltan sus tres etapas (p. ej. FTIR). */
+export const CONDITIONING_OPTIONS = [
+  { key: "si", name: "Sí lleva", tone: "progress" },
+  { key: "no", name: "No lleva", tone: "idle" },
+] as const;
+export const CONDITIONING_KEYS = keysOf(CONDITIONING_OPTIONS);
+
 /**
  * Campos de un servicio, en el orden de la tabla del Control maestro. La página arma con esta lista
  * las columnas, la edición en celda y el mapeo del importador de Excel.
@@ -292,6 +299,7 @@ export const SERVICE_FIELDS = [
   { key: "pieces", name: "Piezas / probetas", type: "text", group: "Muestra" },
   { key: "specimenSize", name: "Tamaño de probetas", type: "text", group: "Muestra" },
   { key: "machining", name: "Maquinado", type: "enum", options: "machiningOptions", group: "Muestra" },
+  { key: "conditioning", name: "Acondicionamiento", type: "enum", options: "conditioningOptions", group: "Servicio" },
   { key: "workOrder", name: "Orden de trabajo", type: "text", group: "Servicio" },
   { key: "consultant", name: "Responsable", type: "text", group: "Servicio" },
   { key: "equipment", name: "Equipo", type: "text", group: "Servicio" },
@@ -527,6 +535,7 @@ export const CATALOG = {
   paymentStatuses: PAYMENT_STATUSES,
   reportStatuses: REPORT_STATUSES,
   machiningOptions: MACHINING_OPTIONS,
+  conditioningOptions: CONDITIONING_OPTIONS,
   prepStatuses: PREP_STATUSES,
   dispositions: DISPOSITIONS,
   specimenStatuses: SPECIMEN_STATUSES,

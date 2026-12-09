@@ -620,3 +620,18 @@ button.kpi:hover{border-color:var(--accent)}
 .rec.paused{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
 @media (max-width:700px){.mini-week{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .mini-week .chip{white-space:normal;text-align:center}
+/* Avance del ensayo e informe, paso por paso */
+ol.steps{list-style:none;margin:8px 0;padding:0;border:1px solid var(--line);border-radius:8px}
+ol.steps li.step{padding:8px 12px;border-top:1px solid var(--line)}
+ol.steps li.step:first-child{border-top:0}
+.step-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.step-btn{display:flex;gap:8px;align-items:center;margin-left:auto}
+.step-meta{color:var(--muted);font-size:.9em;margin:2px 0 0 18px}
+.step-dot{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--muted);margin-right:8px;vertical-align:middle}
+.step-hecho .step-dot{background:var(--ok);border-color:var(--ok)}
+.step-actual{background:var(--accent-soft)}
+.step-actual .step-dot{background:var(--accent);border-color:var(--accent)}
+.step-actual .step-head{font-weight:600}
+.step-pendiente .step-head,.step-skip .step-head{color:var(--muted)}
+details.more{margin-top:8px}
+details.more summary{cursor:pointer;color:var(--muted);font-size:.9em}

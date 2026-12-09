@@ -46,6 +46,7 @@ export interface Sample {
   pieces: string;
   specimenSize: string;
   machining: string;
+  conditioning: string;
   workOrder: string;
   equipment: string;
   testStart: string | null;
@@ -154,6 +155,7 @@ const SAMPLE_COLUMNS: Record<keyof SampleFields, string> = {
   pieces: "pieces",
   specimenSize: "specimen_size",
   machining: "machining",
+  conditioning: "conditioning",
   workOrder: "work_order",
   equipment: "equipment",
   testStart: "test_start",
@@ -270,6 +272,7 @@ function toSample(r: Row, history: StageEvent[]): Sample {
     pieces: str(r.pieces),
     specimenSize: str(r.specimen_size),
     machining: str(r.machining),
+    conditioning: str(r.conditioning),
     workOrder: str(r.work_order),
     equipment: str(r.equipment),
     testStart: (r.test_start as string | null) ?? null,

@@ -247,7 +247,7 @@ test("una muestra que no es de tu cliente no pasa por VoBo", async ({ page }, in
   await page.getByRole("button", { name: "Agregar muestra", exact: true }).click();
   await expect(page.getByRole("heading", { name: code })).toBeVisible();
   await expect(page.getByLabel("Elegir etapa").locator("option", { hasText: "VoBo" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Pasar a Pendiente de acondicionamiento" })).toBeVisible();
+  await expect(page.locator("ol.steps").getByRole("button", { name: "Iniciar acondicionamiento" })).toBeVisible();
 });
 
 /** Cotización ficticia en PDF con el formato del laboratorio (posiciones en puntos, como la original). */
@@ -613,5 +613,36 @@ test("alta directa de una muestra para ensayo en Muestras y recibos", async ({ p
   await sheet.getByLabel("ID de la muestra").fill(code);
   await sheet.getByRole("button", { name: "Registrar muestra" }).click();
   await expect(sheet.locator("#qsMsg")).toContainText("ya está registrada");
+  expect(errors).toEqual([]);
+});
+
+test("avance paso por paso: ensayo sin acondicionamiento, informe y revisión con su tiempo", async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const code = `M26.${info.project.name === "celular" ? "912" : "911"}`;
+  await login(page, "clave-editor");
+  await nav(page, "Muestras y recibos");
+  await page.locator("#regRecibos").getByRole("button", { name: "Nueva muestra" }).click();
+  const sheet = page.locator("#sheetHost");
+  await sheet.getByLabel("ID de la muestra").fill(code);
+  await sheet.getByLabel("Ensayo (opcional)").fill("FTIR");
+  await sheet.getByLabel("Entrega de probetas (fecha y hora)").fill("2026-12-07T09:00");
+  await sheet.getByRole("button", { name: "Registrar muestra" }).click();
+  await expect(sheet.getByRole("heading", { name: code })).toBeVisible();
+  const steps = sheet.locator("ol.steps");
+  const btn = await steps.getByRole("button", { name: "No lleva" }).count();
+  if (btn) await steps.getByRole("button", { name: "No lleva" }).click();
+  await expect(steps.locator("li.step-skip")).toContainText("No lleva acondicionamiento");
+  const go = async (label: string, at: string) => {
+    await sheet.locator("#sAt").fill(at);
+    await steps.getByRole("button", { name: label }).first().click();
+    await expect(steps.getByRole("button", { name: label })).toHaveCount(0);
+  };
+  await go("Iniciar ensayo", "2026-12-07T10:00");
+  await go("Terminar ensayo", "2026-12-07T11:15");
+  await go("Iniciar informe", "2026-12-07T12:00");
+  await go("Pasar a revisión", "2026-12-07T14:30");
+  await expect(steps.locator("li.step", { hasText: "Elaboración del informe" })).toContainText("tardó 2 h 30 min");
+  await expect(steps.locator("li.step-actual")).toContainText("Revisión del informe");
   expect(errors).toEqual([]);
 });
