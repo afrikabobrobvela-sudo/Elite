@@ -285,7 +285,7 @@ const RECORDS = {
 /** Campos del Control maestro con su valor vacío, como los guarda el servidor. */
 const SERVICE_DEFAULTS = {
   itemNo: "", quantity: null, description: "", standardVersion: "", clientSpec: "", acceptance: "", partNumber: "", material: "",
-  pieces: "", specimenSize: "", machining: "", workOrder: "", equipment: "", testStart: null, testEnd: null, reportNo: "",
+  pieces: "", specimenSize: "", machining: "", conditioning: "", workOrder: "", equipment: "", testStart: null, testEnd: null, reportNo: "",
   reportStatus: "", reportSentAt: null, finishedAt: null, materialStatus: "", receiptStatus: "", receiptApprovedAt: null,
   poStatus: "", paymentStatus: "", notes: "", nextAction: "", needsReview: false, source: "", clientId: null,
 };
@@ -760,6 +760,8 @@ export async function demoApi(path, { method = "GET", body, headers = {} } = {})
       const { stage = body.adminByMe === false ? "recibido" : "recibo_muestra", note = "", at = now, ...fields } = body;
       checkAt(at);
       const s = { ...SERVICE_DEFAULTS, id: newId(), quoteId: null, adminByMe: true, testByMe: true, conditioningStart: null, conditioningEnd: null, ...fields, createdAt: now, history: [] };
+      // Como en el servidor: si no se dijo, el acondicionamiento se toma del último servicio del mismo ensayo.
+      if (fields.conditioning === undefined && s.test) s.conditioning = [...db.samples].reverse().find((x) => x.test === s.test && x.conditioning)?.conditioning ?? "";
       changeStage(s, stage, note, at);
       db.samples.push(s);
       linkFromText([s], now);

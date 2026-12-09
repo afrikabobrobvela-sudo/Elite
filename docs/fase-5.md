@@ -210,3 +210,51 @@ cotización.
   porque las probetas ya se entregaron. La muestra física queda registrada con su ID.
 - Un ID repetido no se vuelve a registrar.
 - En esa pantalla el cronómetro ya no pide la actividad: siempre es **Ejecución de ensayos**.
+
+## Agregado: avance del ensayo e informe paso por paso; acondicionamiento opcional
+
+Rodrigo comentó (9 dic 2026) que "Cambiar etapa" confundía. Sugería "Pasar a Pendiente de
+acondicionamiento" en un FTIR, que no lleva acondicionamiento. Además, la fecha de elaboración del
+informe, cuánto tardó y cuándo pasó a revisión no se veían en ningún lado.
+
+**Avance del ensayo y del informe.** Esta sección reemplaza "Cambiar etapa" en el detalle de la
+muestra. Muestra siete pasos:
+
+1. Probetas recibidas
+2. Acondicionamiento
+3. Ensayo
+4. Elaboración del informe
+5. Revisión del informe
+6. Informe terminado
+7. Informe enviado
+
+- **Lo que muestra cada paso:**
+  - cuándo empezó y terminó, con base en el historial de etapas;
+  - cuánto tardó;
+  - las horas registradas con el cronómetro: ensayo, informe y revisión.
+- **Cómo se registra:**
+  - El paso actual tiene un botón para terminarlo o pasar al siguiente. Los pasos pendientes tienen
+    el suyo, para registrar uno sin pasar por los intermedios.
+  - Todos usan la "Fecha y hora a registrar" de arriba.
+  - Registrar un paso mueve la etapa del tablero, y el estado del informe se actualiza solo.
+- **Mover a una etapa exacta del tablero** sigue disponible en "Mover a una etapa específica del
+  tablero".
+- **En la parte administrativa** (antes de Recibido por consultor) se conserva el botón "Pasar a…".
+
+**Acondicionamiento opcional.**
+
+- Cada servicio tiene un campo nuevo, *Acondicionamiento*: sí lleva / no lleva. Se marca con "No
+  lleva" en el paso.
+- Con "No lleva" se saltan sus tres etapas: Pendiente, En acondicionamiento y Finalizado.
+- **Un servicio nuevo toma el valor de lo ya registrado.** Primero mira el catálogo de servicios
+  (0 h de acondicionamiento = no lleva). Si el catálogo no lo dice, toma el último servicio del
+  mismo ensayo en el que se indicó. Basta marcar un FTIR una vez.
+- Migración `0011_acondicionamiento_opcional.sql`: solo agrega la columna `samples.conditioning`.
+- Archivos:
+  - `public/js/steps.js` (nuevo);
+  - `public/js/samples.js`;
+  - `src/catalog.ts`, `src/db.ts`, `src/schemas.ts`, `src/index.ts`, `src/records.ts`;
+  - `public/js/demo.js`.
+- Pruebas:
+  - `test/acondicionamiento-opcional.test.ts`;
+  - una e2e nueva del recorrido FTIR → informe → revisión.

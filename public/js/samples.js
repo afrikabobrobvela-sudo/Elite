@@ -8,6 +8,7 @@ import {
 } from "./core.js";
 import { fieldInput, fieldOf, readInput, stageTone } from "./fields.js";
 import { firstStageOfColumn } from "./model.js";
+import { stepsHtml } from "./steps.js";
 
 let filter = "todas"; // todas | mias | otros
 let showAllDone = false;
@@ -234,13 +235,14 @@ registerSheet("sample", (open) => {
   const idx = Math.max(0, stageIdx(m.stage));
   const own = stagesFor(m);
   const nextS = isNew ? null : nextStageOf(m);
+  const adminNow = !isNew && stageOf(m.stage)?.phase === "admin";
   const stageOptions = state.catalog.boardColumns.map((c) => {
     const opts = own.filter((s) => s.column === c.key);
     return opts.length ? `<optgroup label="${esc(c.name)}">${opts.map((s) => `<option value="${s.key}" ${s.key === m.stage ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</optgroup>` : "";
   }).join("");
   const ruleBlocks = isNew || isDone(m) ? [] : blockersOf(m);
   const cond = conditioningInfo(m);
-  const showCond = !isNew && (idx >= stageIdx("recibido") || m.conditioningStart);
+  const showCond = !isNew && (m.conditioning !== "no" || m.conditioningStart) && (idx >= stageIdx("recibido") || m.conditioningStart);
   const limit = state.catalog.conditioningLimits[m.test];
   const input = (k, label, type = "text", cls = "", value = m[k]) =>
     `<label class="${cls}">${label}<input id="f_${k}" type="${type}" value="${esc(value ?? "")}" ${dis}></label>`;
@@ -274,16 +276,18 @@ registerSheet("sample", (open) => {
 
   const body = `
     ${isNew ? "" : `<div class="row"><span class="chip ${st.c}">${esc(st.t)}</span><span class="note">Etapa actual: <b>${esc(stageOf(m.stage).name)}</b>${!isDone(m) ? " desde hace " + esc(ago(m.stageSince)) : ""}</span></div>`}
-    ${!isNew && canWrite() ? `<div class="sec"><h4>Cambiar etapa</h4><div class="row">
-      ${nextS ? `<button class="primary" id="nextBtn">Pasar a ${esc(nextS.name)}</button>` : ""}
-      <select id="stageSel" aria-label="Elegir etapa">${stageOptions}</select>
-      <button id="setBtn">Mover</button></div>
-      <div class="grid">
-        ${whenInput("sAt", "Fecha y hora del cambio")}
-        <label>Nota<input id="nota" aria-label="Nota del cambio" maxlength="500" placeholder="Opcional (ej. cliente no ha dado VoBo)"></label>
-      </div>${m.adminByMe === false && stageOf(m.stage)?.phase === "admin"
-        ? `<p class="note">La parte administrativa no es tuya, así que esta muestra no lleva recibo, VoBo ni maquinado: pásala a ${esc(nextS?.name ?? "")}.</p>` : ""}
-      ${ruleBlocks.map((b) => `<p class="callout">${b.mode === "block" ? "Bloqueo" : "Atención"}: ${esc(b.message)}</p>`).join("")}</div>` : ""}
+    ${isNew ? "" : `<div class="sec"><h4>Avance del ensayo y del informe</h4>
+      ${canWrite() ? `<div class="grid">
+        ${whenInput("sAt", "Fecha y hora a registrar")}
+        <label>Nota<input id="nota" aria-label="Nota del cambio" maxlength="500" placeholder="Opcional"></label>
+      </div>
+      ${adminNow && nextS ? `<div class="row"><button class="primary" id="nextBtn">Pasar a ${esc(nextS.name)}</button></div>` : ""}${m.adminByMe === false && adminNow
+        ? `<p class="note">La parte administrativa no es tuya, así que esta muestra no lleva recibo, VoBo ni maquinado: pásala a ${esc(nextS?.name ?? "")}.</p>` : ""}` : ""}
+      ${stepsHtml(m, canWrite())}
+      ${canWrite() ? `<p class="note">Cada botón registra el paso con la fecha y hora de arriba (déjala así para usar la hora actual). Para corregir una fecha ya registrada, usa "Corregir" en el historial de etapas.</p>` : ""}
+      ${ruleBlocks.map((b) => `<p class="callout">${b.mode === "block" ? "Bloqueo" : "Atención"}: ${esc(b.message)}</p>`).join("")}
+      ${canWrite() ? `<details class="more"><summary>Mover a una etapa específica del tablero</summary><div class="row">
+        <select id="stageSel" aria-label="Elegir etapa">${stageOptions}</select><button id="setBtn">Mover</button></div></details>` : ""}</div>`}
     ${isNew ? "" : linksSection(m)}
     ${timer}
     ${showCond ? `<div class="sec"><h4>Acondicionamiento</h4>
@@ -338,6 +342,8 @@ registerSheet("sample", (open) => {
     for (const b of document.querySelectorAll("[data-act-edit]")) b.onclick = () => openSheet("activity", b.dataset.actEdit, { back });
     if ($("sStopTimer")) $("sStopTimer").onclick = () => mutate(() => api(`/activities/${run.id}`, { method: "PATCH", body: { endedAt: new Date().toISOString() } }));
     if ($("nextBtn")) $("nextBtn").onclick = () => moveTo(nextS.key);
+    for (const b of document.querySelectorAll("[data-step-go]")) b.onclick = () => moveTo(b.dataset.stepGo);
+    for (const b of document.querySelectorAll("[data-cond]")) b.onclick = () => mutate(() => api(`/samples/${m.id}`, { method: "PATCH", body: { conditioning: b.dataset.cond } }));
     if ($("setBtn")) $("setBtn").onclick = () => $("stageSel").value !== m.stage && moveTo($("stageSel").value);
 
     // Etapa inicial: si la parte administrativa no es tuya, no hay recibo ni VoBo; la muestra te llega ya recibida.
@@ -457,7 +463,7 @@ function linksSection(m) {
 /** Campos del Control maestro que no están ya en "Datos" ni en "Acondicionamiento". */
 const SHEET_FIELDS = [
   "itemNo", "quantity", "description", "standardVersion", "clientSpec", "acceptance",
-  "receiptStatus", "receiptApprovedAt", "partNumber", "material", "materialStatus", "pieces", "specimenSize", "machining",
+  "receiptStatus", "receiptApprovedAt", "partNumber", "material", "materialStatus", "pieces", "specimenSize", "machining", "conditioning",
   "workOrder", "equipment", "testStart", "testEnd", "finishedAt",
   "reportNo", "reportStatus", "reportSentAt", "poStatus", "paymentStatus", "nextAction", "notes",
 ];

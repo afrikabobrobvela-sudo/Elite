@@ -220,6 +220,10 @@ app.post("/samples", editorOnly, async (c) => {
   const t = now();
   const bad = at && badEventDate(at);
   if (bad) return fail(c, 422, "validation_error", bad);
+  if (fields.conditioning === undefined) {
+    const cond = await records.conditioningDefault(c.env.DB, fields.test);
+    if (cond) fields.conditioning = cond;
+  }
   const id = await db.createSample(c.env.DB, fields, stage, note ?? "", at ?? t, t);
   if (fields.code || fields.reportNo) await records.linkFromText(c.env.DB, [id], t, { role: c.get("role"), source: "alta" });
   if (fields.client) await commercial.syncClients(c.env.DB, t, { role: c.get("role"), source: "alta" });
@@ -238,6 +242,11 @@ app.patch("/samples/:id", editorOnly, async (c) => {
     return fail(c, 422, "validation_error", "El fin del acondicionamiento es anterior a su inicio");
   }
   const t = now();
+  // Al cambiar el ensayo, si no se ha dicho si lleva acondicionamiento, se toma de lo ya registrado.
+  if (body.test !== undefined && body.test !== current.test && body.conditioning === undefined && !current.conditioning) {
+    const cond = await records.conditioningDefault(c.env.DB, body.test);
+    if (cond) body.conditioning = cond;
+  }
   await records.updateService(c.env.DB, current, body, t, { role: c.get("role"), source: "edición" });
   await syncConditioningEvents(c.env.DB, current, body.conditioningStart ?? null, body.conditioningEnd ?? null, t);
   if (body.client !== undefined && body.client !== current.client) {
