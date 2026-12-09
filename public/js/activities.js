@@ -65,7 +65,9 @@ export function renderActivityBar() {
   const bar = $("activityBar");
   const a = running();
   const p = running() ? null : paused();
-  const key = canWrite() + "|" + (a ? a.id + a.type + a.note + a.quoteId + a.sampleId + a.labSampleId + a.clientId : "none") + "|" + (p ? p.id : "") + "|" + state.quotes.length + state.samples.length + state.labSamples.length;
+  // En Muestras y recibos el tiempo es de ensayo: no se pide la actividad.
+  const testOnly = state.view === "recibos";
+  const key = state.view + "|" + canWrite() + "|" + (a ? a.id + a.type + a.note + a.quoteId + a.sampleId + a.labSampleId + a.clientId : "none") + "|" + (p ? p.id : "") + "|" + state.quotes.length + state.samples.length + state.labSamples.length;
   if (key === lastKey && bar.innerHTML) return tick();
   // No redibujar mientras se escribe en la barra.
   if (bar.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return tick();
@@ -99,8 +101,9 @@ export function renderActivityBar() {
     $("newAct").onclick = () => mutate(() => api(`/activities/${p.id}`, { method: "PATCH", body: { paused: false } }));
   } else {
     bar.innerHTML = `<form id="startForm" class="row">
-      <label class="sr" for="actType">Actividad</label>
-      <select id="actType">${typeOptions("cotizacion")}</select>
+      ${testOnly
+        ? `<span class="note">Actividad: <b>${esc(activityTypeOf("prueba")?.name ?? "Ensayo")}</b></span>`
+        : `<label class="sr" for="actType">Actividad</label><select id="actType">${typeOptions("cotizacion")}</select>`}
       <label class="sr" for="actLink">Vincular a</label>
       <select id="actLink">${linkOptions()}</select>
       <input id="actNote" maxlength="500" placeholder="Nota (opcional)" aria-label="Nota de la actividad">
@@ -109,11 +112,11 @@ export function renderActivityBar() {
     </form>`;
     $("startForm").addEventListener("submit", (e) => {
       e.preventDefault();
-      const body = { type: $("actType").value, note: $("actNote").value.trim(), consultant: myName(), ...parseLink($("actLink").value) };
+      const body = { type: testOnly ? "prueba" : $("actType").value, note: $("actNote").value.trim(), consultant: myName(), ...parseLink($("actLink").value) };
       document.activeElement?.blur();
       mutate(() => api("/activities", { method: "POST", body }));
     });
-    $("manualAct").onclick = () => openSheet("activity");
+    $("manualAct").onclick = () => openSheet("activity", "", testOnly ? { type: "prueba" } : {});
   }
   tick();
 }

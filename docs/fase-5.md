@@ -191,3 +191,22 @@ que antes y el tiempo en pausa nunca cuenta.
 - **Las gráficas** son barras simples; no hay comparativos contra periodos anteriores.
 - **La personalización** solo oculta o muestra tarjetas; no cambia su orden.
 - **El registro de tiempo** que llega a la página es el de los últimos 400 días, como antes.
+
+## Agregado: alta directa de muestras para ensayo
+
+Rodrigo pidió (9 dic 2026) registrar una muestra directamente, sin pasar por el expediente de la
+cotización.
+
+- En **Muestras y recibos** hay un botón **Nueva muestra** (solo el editor) con estos campos:
+  - el ID (M26.XXX);
+  - la fecha y hora de entrega de las probetas;
+  - la cotización (al elegir una que ya existe, se llenan solos el cliente y el consultor
+    comercial);
+  - el cliente;
+  - el consultor comercial;
+  - el consultor que realiza la prueba;
+  - el ensayo, que es opcional.
+- Crea la partida directamente en **Recibido por consultor**, sin recibo, VoBo ni maquinado,
+  porque las probetas ya se entregaron. La muestra física queda registrada con su ID.
+- Un ID repetido no se vuelve a registrar.
+- En esa pantalla el cronómetro ya no pide la actividad: siempre es **Ejecución de ensayos**.
